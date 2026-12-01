@@ -21,7 +21,10 @@ $ErrorActionPreference = "Stop"
 
 if (-not (Get-Module -ListAvailable -Name ExchangeOnlineManagement)) {
     Write-Host "Instaluje modul ExchangeOnlineManagement (jednorazowo, dla biezacego uzytkownika)..."
-    Install-Module ExchangeOnlineManagement -Scope CurrentUser -Force
+    # -AllowClobber: modul wymaga nowszego PackageManagement niz wbudowany w Windows (1.0.0.1);
+    # bez tej flagi stary PowerShellGet odmawia instalacji ("CommandAlreadyAvailable").
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    Install-Module ExchangeOnlineManagement -Scope CurrentUser -Force -AllowClobber
 }
 Import-Module ExchangeOnlineManagement
 
