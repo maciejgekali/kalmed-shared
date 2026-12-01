@@ -14,7 +14,8 @@ param(
     [Parameter(Mandatory = $true)][string]$ObjectId,   # "Object ID" ze strony Enterprise application (nie z App registration)
     [Parameter(Mandatory = $true)][string]$Mailbox,    # skrzynka, z ktorej aplikacja ma wysylac
     [string]$Label = "KAL-Med Mail",                   # nazwa zakresu i przypisania w Exchange
-    [string]$OtherMailbox = ""                         # opcjonalnie: inna skrzynka, dla ktorej wynik ma byc False
+    [string]$OtherMailbox = "",                        # opcjonalnie: inna skrzynka, dla ktorej wynik ma byc False
+    [switch]$EnableCustomization                       # zgoda wlasciciela na jednorazowe Enable-OrganizationCustomization
 )
 
 $ErrorActionPreference = "Stop"
@@ -52,10 +53,47 @@ if (-not $sp) {
     Write-Host "Wskaznik aplikacji juz istnieje."
 }
 
+# 2a. Organizacja musi miec wlaczone "dostosowywanie" (Enable-OrganizationCustomization), inaczej
+#     Exchange odmawia tworzenia zakresow i przypisan rol. To jednorazowa zmiana dla calej organizacji,
+#     dlatego skrypt robi ja tylko za zgoda wlasciciela (przelacznik -EnableCustomization).
+#     IsDehydrated = True znaczy: polecenie nigdy nie bylo uruchomione.
+$justEnabled = $false
+if ((Get-OrganizationConfig).IsDehydrated) {
+    if (-not $EnableCustomization) {
+        Write-Host ""
+        Write-Host "STOP: organizacja Exchange Online nie ma wlaczonego dostosowywania (IsDehydrated = True)."
+        Write-Host "Bez tego Exchange nie pozwala utworzyc zakresu ani przypisania roli. W Exchange nie zmieniono nic wiecej."
+        Write-Host "Aby skrypt wlaczyl je sam, uruchom to samo polecenie z dopisanym na koncu: -EnableCustomization"
+        Disconnect-ExchangeOnline -Confirm:$false
+        exit 1
+    }
+    Write-Host "Wlaczam dostosowywanie organizacji (Enable-OrganizationCustomization, jednorazowo)..."
+    Enable-OrganizationCustomization
+    $justEnabled = $true
+    Write-Host "Wlaczono."
+} else {
+    Write-Host "Dostosowywanie organizacji jest juz wlaczone."
+}
+
 # 3. Zakres: tylko ta jedna skrzynka.
 $scope = Get-ManagementScope -Identity $Label -ErrorAction SilentlyContinue
 if (-not $scope) {
-    New-ManagementScope -Name $Label -RecipientRestrictionFilter "PrimarySmtpAddress -eq '$Mailbox'" | Out-Null
+    # Tuz po wlaczeniu dostosowywania Exchange moze jeszcze przez chwile odmawiac: kilka prob co 30 s.
+    $attempt = 0
+    while ($true) {
+        $attempt++
+        try {
+            New-ManagementScope -Name $Label -RecipientRestrictionFilter "PrimarySmtpAddress -eq '$Mailbox'" | Out-Null
+            break
+        } catch {
+            if ($justEnabled -and $attempt -lt 6 -and "$_" -match "Enable-OrganizationCustomization") {
+                Write-Host "Exchange jeszcze nie widzi zmiany, czekam 30 s (proba $attempt z 5)..."
+                Start-Sleep -Seconds 30
+            } else {
+                throw
+            }
+        }
+    }
     Write-Host "Utworzono zakres '$Label' (tylko $Mailbox)."
 } else {
     Write-Host "Zakres '$Label' juz istnieje: $($scope.RecipientFilter)"
