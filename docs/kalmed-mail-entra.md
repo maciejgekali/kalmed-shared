@@ -73,6 +73,30 @@ Hasła aplikacji nie wklejaj do rozmowy z agentem ani do żadnego pliku w repozy
 
 Hasło jest zapisywane w bazie w postaci zaszyfrowanej kluczem z `wp-config.php` danej strony, a ustawienia są przypisane do adresu strony. Kopia bazy przeniesiona na inny komputer (np. import na localhost) nie wysyła więc poczty przez Microsoft 365.
 
+## DKIM: podpis poczty domeny (raz na domenę)
+
+DKIM to podpis, którym Microsoft 365 oznacza pocztę wychodzącą z domeny. Nie jest częścią wtyczki, ale domena `kalmed.co.uk` ma politykę DMARC `p=reject` (poddomeny ją dziedziczą), więc bez DKIM wiadomość przechodzi weryfikację tylko przez SPF, a SPF zawodzi, gdy odbiorca przekierowuje pocztę dalej. Każda domena i poddomena wysyłająca pocztę potrzebuje własnej konfiguracji.
+
+**`kalmed.co.uk`: zrobione 2026-12-01.** Wiadomość z `reception@kalmed.co.uk` na adres Gmail pokazała SPF PASS, DKIM PASS z domeną `kalmed.co.uk` i DMARC PASS (relacja właściciela).
+
+**`apteka.kalmed.co.uk`: do zrobienia** przed przełączeniem poczty sklepu. Kroki (tak przebiegły dla `kalmed.co.uk`):
+
+1. Otwórz <https://security.microsoft.com/authentication?viewid=DKIM> i w wierszu domeny przesuń przełącznik na „Enabled”.
+2. Pojawi się błąd „CNAME record does not exist for this config”. To oczekiwane: w jego treści są dwa rekordy („Host Name” i „Points to address or value”). Skopiuj je. Wartości są inne dla każdej domeny, nie przepisuj ich z przykładu niżej.
+3. W Cloudflare (DNS domeny `kalmed.co.uk`; tam są też rekordy poddomen) dodaj oba rekordy: typ `CNAME`, „Proxy status” ustawiony na **DNS only** (szara chmurka), TTL „Auto”. W polu „Name” wpisz nazwę bez `.kalmed.co.uk` na końcu; dla poddomeny sklepu będzie to według wzoru `selector1._domainkey.apteka` i `selector2._domainkey.apteka` (nazwę potwierdź z komunikatem Microsoftu).
+4. Poproś agenta o sprawdzenie rekordów z zewnątrz, potem ponownie przesuń przełącznik na „Enabled”. Gdy błąd wróci, odczekaj kwadrans; na `kalmed.co.uk` włączenie przeszło kilka minut po dodaniu rekordów.
+5. Gotowe, gdy status pokazuje „Signing DKIM signatures for this domain”.
+6. Sprawdzenie: wyślij wiadomość z tej domeny na adres Gmail, otwórz „Pokaż oryginał” i odczytaj trzy wiersze: SPF, DKIM (ma być PASS z właściwą domeną), DMARC.
+
+Rekordy `kalmed.co.uk` w Cloudflare (dla porównania wyglądu):
+
+| Name | Target |
+|---|---|
+| `selector1._domainkey` | `selector1-kalmed-co-uk._domainkey.kalmedconsulting.p-v1.dkim.mail.microsoft` |
+| `selector2._domainkey` | `selector2-kalmed-co-uk._domainkey.kalmedconsulting.p-v1.dkim.mail.microsoft` |
+
+Rekordów `brevo1._domainkey` i `brevo2._domainkey` w Cloudflare nie ruszaj: to DKIM innej usługi wysyłkowej (Brevo).
+
 ## Za dwa lata: nowe hasło aplikacji
 
 Hasło aplikacji wygasa najpóźniej po 24 miesiącach. Wtyczka przypomina o tym w panelu na 30 dni przed datą, którą wpisałeś. Wtedy: krok 4 z części A (nowe hasło) i wklejenie go w panelu. Części B nie trzeba powtarzać.
