@@ -86,11 +86,18 @@ if (-not $scope) {
             New-ManagementScope -Name $Label -RecipientRestrictionFilter "PrimarySmtpAddress -eq '$Mailbox'" | Out-Null
             break
         } catch {
-            if ($justEnabled -and $attempt -lt 6 -and "$_" -match "Enable-OrganizationCustomization") {
+            if ("$_" -notmatch "Enable-OrganizationCustomization") { throw }
+            if ($justEnabled -and $attempt -lt 6) {
                 Write-Host "Exchange jeszcze nie widzi zmiany, czekam 30 s (proba $attempt z 5)..."
                 Start-Sleep -Seconds 30
             } else {
-                throw
+                # Dostosowywanie jest wlaczone (IsDehydrated = False), ale serwery Exchange jeszcze o tym
+                # nie wiedza. To kwestia czasu po stronie Microsoftu, nie blad ustawien.
+                Write-Host ""
+                Write-Host "POCZEKAJ: dostosowywanie organizacji jest wlaczone, ale Exchange jeszcze nie rozprowadzil tej zmiany."
+                Write-Host "Nic wiecej nie zostalo zmienione. Uruchom to samo polecenie ponownie za okolo godzine."
+                Disconnect-ExchangeOnline -Confirm:$false
+                exit 2
             }
         }
     }
