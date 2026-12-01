@@ -29,7 +29,12 @@ if (-not (Get-Module -ListAvailable -Name ExchangeOnlineManagement)) {
 Import-Module ExchangeOnlineManagement
 
 Write-Host "Logowanie do Exchange Online - zaloguj sie kontem administratora w oknie, ktore sie otworzy."
-Connect-ExchangeOnline -ShowBanner:$false
+# -DisableWAM: logowanie w zwyklym oknie zamiast przez posrednika kont Windows (WAM). WAM zawodzi,
+# gdy PowerShell dziala na innym koncie niz zalogowane do Windows (np. "Uruchom jako administrator"
+# z kontem LocalAdmin): blad 0x80070520 "A specified logon session does not exist".
+$connectArgs = @{ ShowBanner = $false }
+if ((Get-Command Connect-ExchangeOnline).Parameters.ContainsKey('DisableWAM')) { $connectArgs['DisableWAM'] = $true }
+Connect-ExchangeOnline @connectArgs
 
 # 1. Skrzynka musi istniec, a podany adres musi byc jej adresem glownym (nie aliasem).
 $mbx = Get-EXOMailbox -Identity $Mailbox
