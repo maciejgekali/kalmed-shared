@@ -1,0 +1,44 @@
+# AI_CONTEXT – zasady pracy we wspólnym repozytorium kalmed-shared
+
+Wspólne wtyczki WordPress dla kalmed.co.uk (`C:\Projects\kalmed.co.uk`) i sklepu Apteka KAL-Med. Stan prac: `HANDOVER.md`.
+
+## 1. Kto zmienia to repozytorium
+
+- **Jedna sesja naraz.** Właściciel nigdy nie prowadzi dwóch sesji jednocześnie.
+- Zasada właściciela dla wszystkich projektów: wspólną wtyczkę zmienia tylko sesja otwarta w jej własnym repozytorium; strona i sklep zgłaszają potrzeby notatką `NOTE_FROM_…` w katalogu głównym tego repozytorium.
+- **Wyjątek (właściciel, 2026-12-01):** pierwszą wersję KAL-Med Mail pisze sesja projektu kalmed.co.uk, bo tam jest WordPress z formularzami do testów. Czy zasada ma się potem zmienić na „zmienia sesja projektu, który jest akurat otwarty”, właściciel jeszcze nie rozstrzygnął: zapytaj, zanim zmienisz kod z sesji strony albo sklepu.
+
+## 2. Jedna wersja dla obu stron
+
+- Nie ma gałęzi „dla kliniki” i „dla sklepu”. To, co dotyczy jednej strony, jest ustawieniem tej strony (panel, stałe w `wp-config.php`, filtr z jej własnej wtyczki `kalmed-custom-features`).
+- Żadnych sekretów w repozytorium: haseł aplikacji, tokenów, danych FTP. Hasła wpisuje właściciel w panelu strony.
+- Adresy skrzynek, identyfikatory aplikacji Entra i nazwy menu nie są wpisane w kod.
+- Zmiana zrobiona dla jednej strony nie trafia sama na drugą: druga strona wdraża ją po sprawdzeniu u siebie lokalnie.
+
+## 3. Wersje i wydania
+
+- Każda zmiana, która ma trafić na produkcję: nowy numer wersji w nagłówku wtyczki i w stałej `VERSION`, wpis w `CHANGELOG.md` wtyczki.
+- `HANDOVER.md` zapisuje, która wersja jest na której produkcji. To samo zapisuje plik przekazania projektu strony.
+- Commit po każdym zakończonym etapie i `git push` (gałąź `main`). Nigdy force-push.
+- `origin` = `https://maciejgekali@github.com/maciejgekali/kalmed-shared.git`. Nazwa konta w adresie jest potrzebna: na komputerze są dwa konta GitHub i dzięki niej Git wybiera właściwe bez pytania.
+
+## 4. Jak wtyczka trafia do projektu i na serwer
+
+- Na dysku jest jedna kopia kodu, tutaj. Projekt strony ma dowiązanie katalogu (junction) `wp-content\plugins\<wtyczka>` do `plugins\<wtyczka>` w tym repozytorium. Polecenie: `README.md`.
+- Na serwer wysyła projekt strony swoim skryptem wdrożeniowym (FTP), plik po pliku, ze ścieżką `wp-content/plugins/<wtyczka>/…`. Katalogu `tests/` nie wysyłamy.
+- Nową wtyczkę na produkcji włącza właściciel w panelu („Wtyczki → Włącz”).
+- Import bazy z paczki `.wpress` w projekcie strony nie może nadpisać dowiązanego katalogu: `scripts/unpack-wpress.js` projektu musi pomijać dowiązane wtyczki (w kalmed.co.uk od 2026-12-01).
+
+## 5. Kod
+
+- PHP 8.1+, `declare(strict_types=1)`, własna przestrzeń nazw na wtyczkę (`Kalmed\Mail`, `Kalmed\Cache`). Komentarze w kodzie po angielsku, teksty w panelu po polsku.
+- Nie zmieniamy rdzenia WordPressa ani cudzych wtyczek; podpinamy się filtrami i akcjami.
+- Dane osobowe (pacjenci, klienci): nie zapisujemy tematów, treści ani pełnych adresów wiadomości w dziennikach.
+- Testy każdej wtyczki leżą w jej katalogu `tests/` i dają się uruchomić lokalnie bez prawdziwych danych dostępowych.
+
+## 6. Przed wydaniem
+
+1. `php -l` dla każdego pliku.
+2. Scenariusze z `tests/` przechodzą na lokalnym WordPressie.
+3. Ekran wtyczki w panelu otwiera się bez ostrzeżeń PHP.
+4. Wpis w `CHANGELOG.md` i w `HANDOVER.md`.

@@ -1,0 +1,7 @@
+# Never track credentials, dumps or local leftovers
+.env*
+*.log
+*.sql
+*.wpress
+node_modules/
+.tmp/
