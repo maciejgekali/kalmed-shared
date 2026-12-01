@@ -11,6 +11,8 @@ Wartości dla kalmed.co.uk:
 | Nazwa aplikacji | `KAL-Med Mail kalmed.co.uk` |
 | Skrzynka nadawcza | `reception@kalmed.co.uk` |
 
+Wartości dla sklepu (Apteka KAL-Med), gdy przyjdzie jego kolej: nazwa aplikacji `KAL-Med Mail apteka.kalmed.co.uk`, opis hasła `WordPress apteka.kalmed.co.uk`, skrzynka nadawcza `info@apteka.kalmed.co.uk`. W krokach niżej podstaw je w miejsce wartości kalmed.co.uk.
+
 ## Część A: przeglądarka (Microsoft Entra)
 
 1. Otwórz <https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade> (lista „App registrations” / „Rejestracje aplikacji”) i kliknij **New registration**.
@@ -46,14 +48,18 @@ Otwórz **Windows PowerShell** (menu Start → wpisz „PowerShell”) i wklej j
 powershell -ExecutionPolicy Bypass -File C:\Projects\kalmed-shared\tools\authorize-mailbox.ps1 -AppId TU_CLIENT_ID -ObjectId TU_OBJECT_ID_ENTERPRISE -Mailbox reception@kalmed.co.uk -Label "KAL-Med Mail kalmed.co.uk" -OtherMailbox rejestracja@kalmed.co.uk
 ```
 
+Dla sklepu to samo polecenie z jego wartościami: `-Mailbox info@apteka.kalmed.co.uk -Label "KAL-Med Mail apteka.kalmed.co.uk"` oraz `-OtherMailbox` z dowolną inną skrzynką firmy (np. `reception@kalmed.co.uk`), żeby zobaczyć, że dla niej wynik to `False`.
+
 Oczekiwany koniec wyniku:
 
-- dla `reception@kalmed.co.uk` wiersz `Application Mail.Send` z `InScope` = `True`,
-- dla `rejestracja@kalmed.co.uk` `InScope` = `False`.
+- dla skrzynki nadawczej (`reception@kalmed.co.uk`) wiersz `Application Mail.Send` z `InScope` = `True`,
+- dla drugiej skrzynki (`rejestracja@kalmed.co.uk`) `InScope` = `False`.
 
 Jeśli skrypt zatrzyma się z komunikatem, skopiuj go agentowi w całości. Skrypt można uruchomić ponownie: to, co już istnieje, pomija.
 
-Zmiana uprawnień zaczyna działać po 30 minutach do 2 godzin (tak podaje Microsoft).
+Zmiana uprawnień zaczyna działać po 30 minutach do 2 godzin (tak podaje Microsoft). Na kalmed.co.uk wiadomość próbna przeszła niedługo po zakończeniu skryptu.
+
+**Jak to przebiegło na kalmed.co.uk (2026-12-01):** organizacja nie miała włączonego dostosowywania Exchange (`Enable-OrganizationCustomization`), więc skrypt trzeba było raz uruchomić z dodatkowym przełącznikiem `-EnableCustomization`, a potem odczekać około dwóch godzin, zanim Exchange pozwolił utworzyć zakres (w tym czasie skrypt pisał „POCZEKAJ” i niczego nie zmieniał). Dostosowywanie jest ustawieniem całej organizacji i jest już włączone, więc przy sklepie ten krok i to czekanie nie będą potrzebne.
 
 ## Część C: wpisanie danych w WordPressie
 
@@ -61,8 +67,9 @@ Hasła aplikacji nie wklejaj do rozmowy z agentem ani do żadnego pliku w repozy
 
 1. Panel → **KAL-Med → Poczta** (na stronie bez menu KAL-Med: **Ustawienia → KAL-Med Mail**).
 2. Wklej tenant ID, client ID, hasło aplikacji, datę ważności hasła i adres skrzynki nadawczej.
-3. Zaznacz „Wysyłaj pocztę przez Microsoft 365” i zapisz.
-4. Wyślij wiadomość próbną z tego samego ekranu.
+3. Zapisz, zostawiając „Wysyłaj pocztę przez Microsoft 365” **niezaznaczone**.
+4. Wyślij wiadomość próbną z tego samego ekranu (działa także przy wyłączonej wysyłce). Gdy Microsoft odmówi, uprawnienia z części B jeszcze się nie rozeszły: spróbuj ponownie za 30 minut.
+5. Dopiero gdy wiadomość próbna dojdzie: zaznacz „Wysyłaj pocztę przez Microsoft 365” i zapisz. Wtyczka nie ma drogi zapasowej, więc zaznaczenie wysyłki przed działającymi uprawnieniami zatrzymuje całą pocztę strony.
 
 Hasło jest zapisywane w bazie w postaci zaszyfrowanej kluczem z `wp-config.php` danej strony, a ustawienia są przypisane do adresu strony. Kopia bazy przeniesiona na inny komputer (np. import na localhost) nie wysyła więc poczty przez Microsoft 365.
 

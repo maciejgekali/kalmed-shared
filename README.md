@@ -4,7 +4,7 @@ Wspólne wtyczki WordPress dla stron KAL-Med: [kalmed.co.uk](https://kalmed.co.u
 
 | Wtyczka | Katalog | Stan |
 |---|---|---|
-| KAL-Med Mail (poczta przez Microsoft 365) | `plugins/kalmed-mail/` | 0.1.0, sprawdzona lokalnie |
+| KAL-Med Mail (poczta przez Microsoft 365) | `plugins/kalmed-mail/` | 0.1.0, działa na produkcji kalmed.co.uk od 2026-12-01; w sklepie jeszcze nie podpięta |
 | KAL-Med Cache (czyszczenie cache) | `plugins/kalmed-cache/` | planowana, jeszcze nie ma |
 
 ## Układ

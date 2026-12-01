@@ -5,8 +5,10 @@ Wspólne wtyczki WordPress dla kalmed.co.uk (`C:\Projects\kalmed.co.uk`) i sklep
 ## 1. Kto zmienia to repozytorium
 
 - **Jedna sesja naraz.** Właściciel nigdy nie prowadzi dwóch sesji jednocześnie.
-- Zasada właściciela dla wszystkich projektów: wspólną wtyczkę zmienia tylko sesja otwarta w jej własnym repozytorium; strona i sklep zgłaszają potrzeby notatką `NOTE_FROM_…` w katalogu głównym tego repozytorium.
-- **Wyjątek (właściciel, 2026-12-01):** pierwszą wersję KAL-Med Mail pisze sesja projektu kalmed.co.uk, bo tam jest WordPress z formularzami do testów. Czy zasada ma się potem zmienić na „zmienia sesja projektu, który jest akurat otwarty”, właściciel jeszcze nie rozstrzygnął: zapytaj, zanim zmienisz kod z sesji strony albo sklepu.
+- **Zmienia sesja projektu, który jest akurat otwarty** (właściciel, 2026-12-01 wieczorem: „chcę, żeby zmieniała wspólną wtyczkę sesja projektu, który jest akurat otwarty – prowadzę reżim: jeden projekt / sesja w jednym momencie”). Sesja strony, sesja sklepu i sesja otwarta w tym repozytorium mają to samo prawo; notatka `NOTE_FROM_…` nie jest warunkiem zmiany.
+- Ta zasada zastępuje wcześniejszą („wspólną wtyczkę zmienia tylko sesja otwarta w jej własnym repozytorium”) i wyjątek z 2026-12-01 dla pierwszej wersji KAL-Med Mail.
+- Sesja, która zmienia wtyczkę z projektu strony albo sklepu: czyta najpierw ten plik i `HANDOVER.md`, sprawdza `git status` tego repozytorium (czy poprzednia sesja niczego nie zostawiła), commituje i wypycha zmiany **tutaj**, a w pliku przekazania własnego projektu zapisuje tylko, która wersja jest u niej wdrożona.
+- Notatki `NOTE_FROM_…` zostają sposobem przekazania wiadomości drugiemu projektowi (co się zmieniło, co trzeba u siebie sprawdzić).
 
 ## 2. Jedna wersja dla obu stron
 

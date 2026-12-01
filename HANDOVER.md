@@ -6,7 +6,7 @@ Czytaj w całości na początku pracy nad wspólną wtyczką, zaraz po `AI_CONTE
 
 | Wtyczka | Wersja w repozytorium | kalmed.co.uk lokalnie | kalmed.co.uk produkcja | Apteka |
 |---|---|---|---|---|
-| KAL-Med Mail | 0.1.0 | dowiązana i włączona, bez ustawień (poczta idzie do Mailpita) | wgrana 2026-12-01 (osiem plików, bez `tests/`), **nieaktywna** – włącza właściciel | nie podpięta (WP Mail SMTP Pro zostaje do czasu sprawdzenia tutaj) |
+| KAL-Med Mail | 0.1.0 | dowiązana i włączona, bez ustawień (poczta idzie do Mailpita) | wgrana 2026-12-01 (osiem plików, bez `tests/`), **włączona, wysyłka przez Microsoft 365 działa od 2026-12-01 wieczorem** (nadawca `reception@kalmed.co.uk`) | nie podpięta (WP Mail SMTP Pro zostaje do decyzji właściciela; kroki: notatka `NOTE_FROM_KALMED_SESSION_mail-plugin-ready.md` w projekcie apteki) |
 | KAL-Med Cache | nie istnieje | – | – | – |
 
 ## Stan (2026-12-01)
@@ -21,7 +21,15 @@ Repozytorium założone 2026-12-01 w sesji 21 projektu kalmed.co.uk (wyjątek w�
 - Ekran w panelu: zapis z błędem i poprawny, hasło nie wraca do strony, wiadomość próbna przy wyłączonej wysyłce, przypomnienie o wygasającym haśle, odmowa bez tokenu formularza i bez logowania, wiersz na ekranie KAL-Med → Przegląd, brak ostrzeżeń PHP.
 - Prawdziwa ścieżka przez Contact Form 7 (reCAPTCHA obejściem tylko lokalnym): formularz kontaktowy EN, formularz pacjenta ze skanem 4 MB, komunikat „There was a problem sending your message” po odmowie.
 
-**Nie sprawdzone (wymaga prawdziwego Microsoft 365):**
+**Wynik na prawdziwym Microsoft 365 (kalmed.co.uk, 2026-12-01 wieczorem; relacja właściciela, agent nie widzi skrzynek):**
+
+- `tools/authorize-mailbox.ps1` przeszedł do końca ok. 20:05 UTC (piąte uruchomienie, ok. 2 godziny po włączeniu dostosowywania organizacji): zakres „KAL-Med Mail kalmed.co.uk” utworzony, rola „Application Mail.Send” przypisana, `InScope` = `True` dla `reception@kalmed.co.uk` i `False` dla `rejestracja@kalmed.co.uk`. Punkty 1 i 2 z listy niżej są tym samym potwierdzone.
+- Wiadomość próbna z panelu doszła niedługo po zakończeniu skryptu; token aplikacji bez uprawnień w Entra, z samą rolą w Exchange, jest przyjmowany przez `sendMail`.
+- Nadawca pokazuje się jako „Reception”, czyli nazwa skrzynki, nie nazwa wpisana przez formularz (punkt 4: Microsoft 365 wstawia nazwę skrzynki).
+- Kopia wiadomości jest w „Wysłanych” skrzynki `reception@` (ustawienie „Kopia w »Wysłanych«” jest domyślnie wyłączone, więc właściciel je zaznaczył – wniosek agenta).
+- Oba formularze kontaktowe (Contact Form 7, z reCAPTCHA) wysłane próbnie przez właściciela: polski dochodzi na `rejestracja@`, angielski na `reception@`, oba wychodzą z `reception@`. Właściciel: „uznaję wtyczkę za zakończoną”.
+
+**Nie sprawdzone (wymaga prawdziwego Microsoft 365; punkty 1, 2 i 4 rozstrzygnięte wyżej, zostają 3, 5 i 6):**
 
 1. Czy token aplikacji bez uprawnień nadanych w Entra, z rolą `Application Mail.Send` nadaną w Exchange (RBAC for Applications), jest przyjmowany przez `sendMail`. Tak opisuje to dokumentacja; nie uruchamiane.
 2. `tools/authorize-mailbox.ps1`: składnia poleceń pochodzi z dokumentacji Microsoftu, skrypt nie był uruchamiany. Wiersz z `New-ManagementRoleAssignment … -Role "Application Mail.Send"` jest złożony według wzoru z dokumentacji (tam przykład dotyczy innej roli). 2026-12-01: pierwsze uruchomienie przez właściciela zatrzymało się na instalacji modułu (`CommandAlreadyAvailable`: stary PowerShellGet 1.0.0.1 odmawia instalacji zależności PackageManagement), przed logowaniem, więc w Exchange nic się nie zmieniło. Poprawka: `Install-Module … -AllowClobber`; krok instalacji uruchomiony przez agenta na komputerze właściciela, moduł ExchangeOnlineManagement 3.11.1 jest zainstalowany dla użytkownika i się ładuje. Drugie uruchomienie (okno „jako administrator” na koncie `LocalAdmin`, innym niż zalogowane do Windows) zatrzymało się na logowaniu: `0x80070520 A specified logon session does not exist` – zawiódł pośrednik kont Windows (WAM), nie Entra; w Exchange nadal nic się nie zmieniło. Poprawka: `Connect-ExchangeOnline -DisableWAM` (przełącznik istnieje w 3.11.1; samo logowanie nie było sprawdzane przez agenta). Trzecie uruchomienie (17:51 UTC): logowanie przeszło, skrzynka `reception@kalmed.co.uk` jest skrzynką współdzieloną (SharedMailbox) i adres jest jej adresem głównym, **wskaźnik aplikacji w Exchange został utworzony** (`New-ServicePrincipal` działa). `New-ManagementScope` odmówił: organizacja nie ma włączonego dostosowywania (`Enable-OrganizationCustomization`, jednorazowa zmiana dla całej organizacji; dokumentacja Microsoftu nie podaje sposobu cofnięcia). Skrypt sprawdza teraz `IsDehydrated` i włącza dostosowywanie tylko z przełącznikiem `-EnableCustomization` (zgoda właściciela), potem ponawia tworzenie zakresu do 5 razy co 30 s. Czwarte uruchomienie (17:59 UTC, z `-EnableCustomization`, za zgodą właściciela): **dostosowywanie organizacji włączone** (`Enable-OrganizationCustomization` przeszło), ale `New-ManagementScope` przez 2,5 minuty nadal odmawiał tym samym komunikatem – Exchange jeszcze nie rozprowadził zmiany. Skrypt przy kolejnym uruchomieniu kończy się wtedy czytelnym „POCZEKAJ” zamiast surowego błędu. Do zrobienia: ponowić to samo polecenie po około godzinie. Nie uruchamiane: zakres, przypisanie roli, sprawdzenie końcowe. Sklep jest w tej samej organizacji, więc drugi raz ten krok nie będzie potrzebny.
@@ -47,9 +55,9 @@ Repozytorium założone 2026-12-01 w sesji 21 projektu kalmed.co.uk (wyjątek w�
 
 ## Co dalej
 
-1. **Właściciel:** części A i B instrukcji `docs/kalmed-mail-entra.md` dla kalmed.co.uk.
-2. **Wdrożenie na kalmed.co.uk:** pliki wysłane 2026-12-01 przez `scripts/deploy.js` projektu strony (wysyłka przez dowiązanie katalogu działa; pliki wywołane wprost oddają pustą odpowiedź, `tests/` na serwerze nie ma). Dalej: właściciel włącza wtyczkę w panelu, wpisuje dane (część C), wysyła wiadomość próbną przy wyłączonej wysyłce, potem włącza wysyłkę.
-3. **Sprawdzenia na prawdziwej skrzynce:** punkty 1–6 z listy „Nie sprawdzone”; próbne wysłanie każdego formularza przez właściciela (reCAPTCHA).
-4. **Druga notatka dla sesji apteki** (obiecana na polecenie właściciela): po uruchomieniu na kalmed.co.uk zostawić w projekcie apteki adres repozytorium, sposób instalacji, ustawienia dla sklepu i listę sprawdzeń przed wyłączeniem WP Mail SMTP Pro. Dla sklepu sprawdzić wersję PHP (wtyczka wymaga 8.1) i to, czy WooCommerce nie wysyła załączników ponad limit.
-5. **Zasada „kto zmienia repozytorium”:** właściciel nie rozstrzygnął, czy po pierwszej wersji zostaje „tylko sesja we własnym repozytorium”, czy „sesja projektu, który jest otwarty” (`AI_CONTEXT.md`, punkt 1).
+1. **kalmed.co.uk: zrobione.** Aplikacja w Entra, rola w Exchange, wdrożenie, włączenie i wysyłka działają od 2026-12-01 (zob. „Wynik na prawdziwym Microsoft 365”).
+2. **Sklep (Apteka KAL-Med):** kroki są w notatce `NOTE_FROM_KALMED_SESSION_mail-plugin-ready.md` w katalogu głównym projektu apteki (zostawiona 2026-12-01 na polecenie właściciela). Robi to sesja otwarta w projekcie apteki, gdy właściciel zdecyduje. Przed przełączeniem: wersja PHP sklepu (wtyczka wymaga 8.1), załączniki WooCommerce powyżej 3 MB (punkt 3 listy „Nie sprawdzone”), współistnienie z WP Mail SMTP Pro (nie sprawdzane), DKIM dla domeny sklepu.
+3. **Zostało do sprawdzenia na prawdziwej skrzynce:** punkty 3, 5 i 6 z listy „Nie sprawdzone”.
+4. **DKIM:** domena `kalmed.co.uk` nie ma rekordów DKIM Microsoft 365 (sprawdzone 2026-12-01 w publicznym DNS; DNS jest w Cloudflare). Kroki włączenia podane właścicielowi 2026-12-01; każda poddomena wysyłająca pocztę (np. `apteka.kalmed.co.uk`) potrzebuje własnej konfiguracji DKIM (dokumentacja Microsoftu, „Set up DKIM to sign mail from your Microsoft 365 domain”, odczytana 2026-12-01).
+5. **Zasada „kto zmienia repozytorium”: rozstrzygnięta** 2026-12-01 – sesja projektu, który jest akurat otwarty (`AI_CONTEXT.md`, punkt 1).
 6. **KAL-Med Cache:** plan jest w `C:\Projects\kalmed.co.uk\handoff\SHARED-PLUGIN-PLAN.md` (pisany przed założeniem tego repozytorium; miejsce `scratch\kalmed-shared` z planu zastępuje `C:\Projects\kalmed-shared`).

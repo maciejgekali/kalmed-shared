@@ -48,5 +48,5 @@ Scenariusze działają tylko na stronie lokalnej, niczego nie wysyłają do Micr
 
 - Załączniki razem do 25 MB. Dokumentacja Microsoft Graph opisuje załączniki w `sendMail` tylko do 3 MB; czy większe przechodzą, trzeba sprawdzić na prawdziwej skrzynce (formularz pacjenta kalmed.co.uk przyjmuje skan do 10 MB).
 - Własne nagłówki wiadomości (poza „odpowiedz do”) nie są przenoszone.
-- Nazwę nadawcy wysyłamy, ale nie sprawdzono, czy Microsoft 365 nie zastępuje jej nazwą skrzynki.
+- Nazwę nadawcy wysyłamy, ale odbiorca widzi nazwę skrzynki z Microsoft 365 (na kalmed.co.uk „Reception”; relacja właściciela z 2026-12-01). Inną nazwę ustawia się w Microsoft 365, nie we wtyczce.
 - Nieudana wiadomość nie jest ponawiana później ani zapisywana (zawiera dane osobowe); zostaje wpis w dzienniku.
