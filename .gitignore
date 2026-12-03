@@ -5,3 +5,4 @@
 *.wpress
 node_modules/
 .tmp/
+var/

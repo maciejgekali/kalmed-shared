@@ -44,3 +44,10 @@ Wspólne wtyczki WordPress dla kalmed.co.uk (`C:\Projects\kalmed.co.uk`) i sklep
 2. Scenariusze z `tests/` przechodzą na lokalnym WordPressie.
 3. Ekran wtyczki w panelu otwiera się bez ostrzeżeń PHP.
 4. Wpis w `CHANGELOG.md` i w `HANDOVER.md`.
+
+## 7. Monitor ścieżki zakupu (`monitor/`)
+
+- To nie jest wtyczka WordPress: nie trafia na serwer strony i nie dotyczą go punkty 3, 4 i 6. Opis i stan: `monitor/README.md`.
+- Sekrety (token bota Telegram, adres sygnału życia) żyją tylko na maszynie, na której monitor działa, w zmiennych środowiskowych. Nie trafiają do repozytorium, plików ustawień ani dzienników.
+- Monitor nigdy nie składa zamówienia, nie loguje się i nie wysyła formularzy poza dodaniem produktu do koszyka.
+- Przed zmianą: `node --test monitor/tests/monitor.test.mjs` i przejście na kopii lokalnej sklepu (`--config monitor/config.apteka-local.json --dry-run`).

@@ -1,0 +1,12 @@
+{
+  "name": "Apteka KAL-Med (kopia lokalna)",
+  "baseUrl": "http://localhost:8080",
+  "requestTimeoutSeconds": 180,
+  "retryDelaySeconds": 5,
+  "reminderMinutes": 30,
+  "controlUrl": null,
+  "scenarios": [
+    { "label": "PL", "prefix": "", "productIds": [304, 1094, 874], "cartPath": "/koszyk/", "checkoutPath": "/checkout/" },
+    { "label": "EN", "prefix": "/en", "productIds": [7146, 7224, 7583], "cartPath": "/en/cart/", "checkoutPath": "/en/checkout/" }
+  ]
+}

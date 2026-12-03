@@ -53,6 +53,13 @@ Repozytorium założone 2026-12-01 w sesji 21 projektu kalmed.co.uk (wyjątek w�
 - Nieudana wiadomość nie idzie zapasową drogą przez `mail()` serwera: formularz pokazuje błąd.
 - Dane połączenia wpisywane w panelu (hasło zaszyfrowane w bazie), bo produkcyjnego `wp-config.php` agent nie zmienia.
 
+## Monitor ścieżki zakupu sklepu (2026-12-03)
+
+- **Etap M0 zakończony 2026-12-03** przez sesję projektu apteki: `monitor/monitor.mjs` (Node.js 20+, bez pakietów, bez przeglądarki), ustawienia dla produkcji i kopii lokalnej, 9 testów automatycznych, przejście na kopii lokalnej sklepu łącznie z wstrzykniętym błędem krytycznym w mini-koszyku. Szczegóły i lista rzeczy niesprawdzonych: `monitor/README.md`.
+- **Nigdzie nie zainstalowany.** Właściciel zdecydował 2026-12-03, że ma działać na jego maszynie w OVHcloud, na której pracuje projekt `C:\Projects\Trade-AI`. Prośba do sesji tamtego projektu (osobny użytkownik, klucz, limit zasobów): `monitor/NOTE_FOR_TRADE_AI_SESSION.md`. **Notatka leży tutaj i nie została tam przekazana** – czeka na polecenie właściciela.
+- Plan etapów M1–M5 i dziennik otwartych spraw prowadzi plik przekazania sklepu: `C:\Projects\apteka.kalmed.co.uk\AGENT_HANDOVER.md` (sekcja 0 i sekcja 7).
+- Decyzja agenta do potwierdzenia przez właściciela: wariant bez przeglądarki zamiast planowanego Playwrighta, bo na tej samej maszynie działa bot handlujący prawdziwymi pieniędzmi.
+
 ## Co dalej
 
 1. **kalmed.co.uk: zrobione.** Aplikacja w Entra, rola w Exchange, wdrożenie, włączenie i wysyłka działają od 2026-12-01 (zob. „Wynik na prawdziwym Microsoft 365”).
