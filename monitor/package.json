@@ -1,6 +1,6 @@
 {
   "name": "kalmed-monitor",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "private": true,
   "description": "Site monitor of KAL-Med: walks each site in a real browser and reports a broken path",
   "type": "module",

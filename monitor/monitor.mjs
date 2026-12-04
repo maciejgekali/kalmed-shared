@@ -25,7 +25,18 @@ const DEFAULT_SETTINGS = {
   heartbeatFailWhenDown: true,
   keepFailureScreenshots: 20,
   userAgentSuffix: 'KalmedMonitor/2.0',
+  // Chromium's own sandbox. Playwright starts the browser without it by default; here it is on,
+  // and a browser that cannot start with it is reported instead of being started without it.
+  chromiumSandbox: true,
+  // The longest the browser work of one pass may take, retry included (null = no limit). Where a
+  // timer kills a pass after a fixed time, set this lower than that time by the seconds the alarm
+  // and the heartbeat need, so that a slow site ends in a report and not in a killed program.
+  passBudgetSeconds: null,
 };
+
+// A check is not started with less than this left of the pass budget.
+const MIN_CHECK_MS = 5000;
+const OUT_OF_TIME = 'zabrakło czasu w tym przejściu';
 
 // Used instead of the scenario's own wording when the only thing wrong is how the pages look.
 const LOOK_WORDING = {
@@ -60,9 +71,9 @@ export function loadConfigDir(dir) {
   return { settings, sites };
 }
 
-async function defaultLaunch({ headed = false } = {}) {
+async function defaultLaunch({ headed = false, sandbox = true } = {}) {
   const { chromium } = await import('playwright');
-  return chromium.launch({ headless: !headed });
+  return chromium.launch({ headless: !headed, chromiumSandbox: sandbox });
 }
 
 function pruneScreenshots(dir, keep) {
@@ -73,8 +84,13 @@ function pruneScreenshots(dir, keep) {
 }
 
 // One visit of one scenario: a fresh browser context (own cookies), closed afterwards.
-async function runScenario({ browser, userAgent, settings, site, sc, secretHeader, artifactsDir }) {
+// `deadline`: the moment the pass budget ends (null = none). A visit that cannot start or finish
+// before it comes back with kind 'budget': not checked, which says nothing about the site.
+async function runScenario({ browser, userAgent, settings, site, sc, secretHeader, artifactsDir, deadline = null }) {
   const started = Date.now();
+  if (deadline !== null && deadline - started < MIN_CHECK_MS) {
+    return { label: sc.label, ok: false, step: 'start', kind: 'budget', reason: OUT_OF_TIME, ms: 0, pageErrors: [], foreignStyleHosts: [] };
+  }
   const mod = SCENARIOS[site.type];
   const stepTimeoutMs = settings.stepTimeoutSeconds * 1000;
   const siteHost = new URL(site.baseUrl).host;
@@ -82,6 +98,7 @@ async function runScenario({ browser, userAgent, settings, site, sc, secretHeade
   let step = 'start przeglądarki';
   let context = null;
   let page = null;
+  let budgetTimer = null;
   const background = [];
   const pageErrors = [];
   const styleFailures = [];
@@ -190,14 +207,23 @@ async function runScenario({ browser, userAgent, settings, site, sc, secretHeade
       },
     };
 
-    await mod.run({ page, context, site, sc, settings, h });
+    const visit = mod.run({ page, context, site, sc, settings, h });
+    if (deadline === null) await visit;
+    else {
+      // The visit loses the race when the budget ends; closing the context below then stops it.
+      visit.catch(() => {});
+      const outOfTime = new Promise((_, reject) => {
+        budgetTimer = setTimeout(() => reject(new StepFailure('budget', `${OUT_OF_TIME} (przerwane po ${Math.round((Date.now() - started) / 1000)} s)`)), Math.max(0, deadline - Date.now()));
+      });
+      await Promise.race([visit, outOfTime]);
+    }
     return { label: sc.label, ok: true, ms: Date.now() - started, pageErrors, foreignStyleHosts: [...foreignStyleHosts], fewestRules };
   } catch (err) {
     const failure = err instanceof StepFailure
       ? err
       : new StepFailure('site', err?.name === 'TimeoutError' ? `przeglądarka nie dokończyła kroku w ${settings.stepTimeoutSeconds} s` : `błąd przeglądarki: ${String(err?.message || err).split('\n')[0].slice(0, 160)}`);
     let screenshot = null;
-    if (page && artifactsDir && failure.kind !== 'network') {
+    if (page && artifactsDir && failure.kind !== 'network' && failure.kind !== 'budget') {
       mkdirSync(artifactsDir, { recursive: true });
       const file = join(artifactsDir, `${new Date().toISOString().replace(/[:.]/g, '-')}_${site.id}_${sc.label}.png`);
       screenshot = await page.screenshot({ path: file, timeout: 10000 }).then(() => file, () => null);
@@ -205,13 +231,14 @@ async function runScenario({ browser, userAgent, settings, site, sc, secretHeade
     }
     return { label: sc.label, ok: false, step, kind: failure.kind, reason: failure.reason, ms: Date.now() - started, pageErrors, screenshot, foreignStyleHosts: [...foreignStyleHosts] };
   } finally {
+    clearTimeout(budgetTimer);
     if (context) await context.close().catch(() => {});
   }
 }
 
 // Runs the given [site, scenario] pairs in one browser, one after another.
-async function runBatch({ launch, settings, pairs, secretHeader, artifactsDir, headed }) {
-  const browser = await launch({ headed });
+async function runBatch({ launch, settings, pairs, secretHeader, artifactsDir, headed, deadline }) {
+  const browser = await launch({ headed, sandbox: settings.chromiumSandbox !== false });
   try {
     const probe = await browser.newContext();
     const ua = await (await probe.newPage()).evaluate(() => navigator.userAgent);
@@ -219,7 +246,7 @@ async function runBatch({ launch, settings, pairs, secretHeader, artifactsDir, h
     const userAgent = `${ua} ${settings.userAgentSuffix}`.trim();
     const out = [];
     for (const [site, sc] of pairs) {
-      out.push({ siteId: site.id, ...(await runScenario({ browser, userAgent, settings, site, sc, secretHeader, artifactsDir })) });
+      out.push({ siteId: site.id, ...(await runScenario({ browser, userAgent, settings, site, sc, secretHeader, artifactsDir, deadline })) });
     }
     return out;
   } finally {
@@ -258,7 +285,7 @@ function minutes(ms) {
 }
 
 function lines(results) {
-  return results.map((r) => (r.ok ? `${r.label}: działa` : `${r.label}: krok „${r.step}” – ${r.reason}`)).join('\n');
+  return results.map((r) => (r.ok ? `${r.label}: działa` : r.kind === 'budget' ? `${r.label}: nie sprawdzono (${OUT_OF_TIME})` : `${r.label}: krok „${r.step}” – ${r.reason}`)).join('\n');
 }
 
 async function sendTelegram(settings, env, text) {
@@ -293,28 +320,40 @@ async function ping(env, failed, body) {
 }
 
 // One full pass over all sites. Returns the exit code: 0 = every site works, 1 = a confirmed failure
-// and the owner was told, 2 = the monitor could not do its job (no browser, no internet, or an alert
-// could not be delivered).
+// and the owner was told, 2 = the monitor could not do its job (no browser, no internet, an alert
+// could not be delivered, or the pass ran out of its time budget before every check was done).
 export async function runMonitor({ settings: rawSettings = {}, sites, env = {}, stateDir, artifactsDir, dryRun = false, headed = false, log = console.log, launch = defaultLaunch }) {
   const settings = { ...DEFAULT_SETTINGS, ...rawSettings };
   const now = () => Date.now();
   const stamp = () => new Date().toISOString().replace(/\.\d+Z$/, 'Z');
   const secretHeader = env.KALMED_MONITOR_HEADER_SECRET || '';
   const flat = (rs) => rs.map((r) => `${sites.find((s) => s.id === r.siteId).name} ${r.label}: krok „${r.step}” – ${r.reason}`).join(' | ');
-  const batch = (pairs) => runBatch({ launch, settings, pairs, secretHeader, artifactsDir, headed });
+  const deadline = settings.passBudgetSeconds ? now() + settings.passBudgetSeconds * 1000 : null;
+  const batch = (pairs) => runBatch({ launch, settings, pairs, secretHeader, artifactsDir, headed, deadline });
+  // Not checked for lack of time: neither a working nor a broken site.
+  const unchecked = (r) => !r.ok && r.kind === 'budget';
+  const broken = (r) => !r.ok && r.kind !== 'budget';
 
   let results;
   try {
     results = await batch(sites.flatMap((site) => site.scenarios.map((sc) => [site, sc])));
-    let failed = results.filter((r) => !r.ok);
-    if (failed.length) {
+    const failed = results.filter(broken);
+    const retryMs = settings.retryDelaySeconds * 1000;
+    if (failed.length && deadline !== null && deadline - now() < retryMs + MIN_CHECK_MS) {
+      // No time for the second look: the failure stands as seen once, and the alarm says so.
+      log(`${stamp()} pierwsza próba nieudana: ${flat(failed)}; na powtórkę ${OUT_OF_TIME}`);
+    } else if (failed.length) {
       log(`${stamp()} pierwsza próba nieudana: ${flat(failed)}; powtórka za ${settings.retryDelaySeconds} s`);
-      await sleep(settings.retryDelaySeconds * 1000);
+      await sleep(retryMs);
       const again = await batch(failed.map((f) => {
         const site = sites.find((s) => s.id === f.siteId);
         return [site, site.scenarios.find((sc) => sc.label === f.label)];
       }));
-      results = results.map((r) => again.find((a) => a.siteId === r.siteId && a.label === r.label) || r);
+      // A second look that ran out of time changes nothing: the first failure stands, seen once.
+      results = results.map((r) => {
+        const a = again.find((x) => x.siteId === r.siteId && x.label === r.label);
+        return a && !unchecked(a) ? { ...a, checkedTwice: true } : r;
+      });
     }
   } catch (err) {
     // The browser itself did not start or died: the monitor is blind. The heartbeat carries the news.
@@ -324,7 +363,8 @@ export async function runMonitor({ settings: rawSettings = {}, sites, env = {}, 
     return 2;
   }
 
-  const allFailed = results.filter((r) => !r.ok);
+  const allFailed = results.filter(broken);
+  const incomplete = results.some(unchecked);
   if (allFailed.length && allFailed.every((f) => f.kind === 'network') && !(await hasInternet(settings))) {
     // The machine itself is offline: say nothing about the sites and send no heartbeat,
     // so that the dead-man's switch raises the alarm.
@@ -338,7 +378,7 @@ export async function runMonitor({ settings: rawSettings = {}, sites, env = {}, 
   for (const site of sites) {
     const w = SCENARIOS[site.type].wording;
     const siteResults = results.filter((r) => r.siteId === site.id);
-    const failed = siteResults.filter((r) => !r.ok);
+    const failed = siteResults.filter(broken);
     const stateFile = join(stateDir, `${site.id}.json`);
     const state = readState(stateFile);
     const before = { ...state };
@@ -353,11 +393,15 @@ export async function runMonitor({ settings: rawSettings = {}, sites, env = {}, 
       if (!state.down) {
         state.down = true;
         state.since = now();
-        message = `${blockedOnly ? '🟠' : '🔴'} ${site.name}: ${down}\n${lines(siteResults)}\nSprawdzone dwa razy w odstępie ${settings.retryDelaySeconds} s. Godzina: ${clock(settings, now())}.`;
+        const checked = failed.every((f) => f.checkedTwice)
+          ? `Sprawdzone dwa razy w odstępie ${settings.retryDelaySeconds} s.`
+          : `Sprawdzone raz: na powtórkę ${OUT_OF_TIME}.`;
+        message = `${blockedOnly ? '🟠' : '🔴'} ${site.name}: ${down}\n${lines(siteResults)}\n${checked} Godzina: ${clock(settings, now())}.`;
       } else if (now() - (state.lastAlertAt || 0) >= settings.reminderMinutes * 60000) {
         message = `${blockedOnly ? '🟠' : '🔴'} ${site.name}: nadal ${still}, od ${clock(settings, state.since)} (${minutes(now() - state.since)})\n${lines(siteResults)}`;
       }
-    } else if (state.down) {
+    } else if (state.down && !siteResults.some(unchecked)) {
+      // "Works again" only after every check of the site went through.
       message = `🟢 ${site.name}: ${state.lookOnly ? LOOK_WORDING.up : w.up}. Przerwa trwała ok. ${minutes(now() - state.since)} (od ${clock(settings, state.since)}).`;
       state.down = false;
       delete state.since;
@@ -376,7 +420,7 @@ export async function runMonitor({ settings: rawSettings = {}, sites, env = {}, 
     writeState(stateFile, delivery.sent || state.down ? state : before);
     if (!delivery.sent) undelivered = true;
 
-    const summary = `${site.name}: ${siteResults.map((r) => (r.ok ? `${r.label} OK ${(r.ms / 1000).toFixed(1)} s${r.fewestRules === null ? '' : `, najmniej reguł CSS na stronie: ${r.fewestRules}`}` : `${r.label} BŁĄD [${r.step}] ${r.reason}`)).join(' | ')}`;
+    const summary = `${site.name}: ${siteResults.map((r) => (r.ok ? `${r.label} OK ${(r.ms / 1000).toFixed(1)} s${r.fewestRules === null ? '' : `, najmniej reguł CSS na stronie: ${r.fewestRules}`}` : `${r.label} ${unchecked(r) ? 'NIE SPRAWDZONO' : 'BŁĄD'} [${r.step}] ${r.reason}`)).join(' | ')}`;
     summaries.push(summary);
     const scriptErrors = siteResults.reduce((n, r) => n + (r.pageErrors?.length || 0), 0);
     const shots = failed.map((f) => f.screenshot).filter(Boolean);
@@ -386,9 +430,10 @@ export async function runMonitor({ settings: rawSettings = {}, sites, env = {}, 
   }
 
   const anyFailed = allFailed.length > 0;
-  const beat = dryRun ? 'pominięty (tryb próbny)' : await ping(env, undelivered || (anyFailed && settings.heartbeatFailWhenDown), summaries.join('\n'));
-  log(`${stamp()} ${anyFailed ? 'AWARIA' : 'OK'}: ${reports.join(' || ')} | sygnał życia: ${beat}`);
-  if (undelivered) return 2;
+  // An incomplete pass goes out as a failed heartbeat: the monitor did not see everything it should.
+  const beat = dryRun ? 'pominięty (tryb próbny)' : await ping(env, undelivered || incomplete || (anyFailed && settings.heartbeatFailWhenDown), `${incomplete ? `PRZEJŚCIE NIEPEŁNE: ${OUT_OF_TIME} (limit ${settings.passBudgetSeconds} s)\n` : ''}${summaries.join('\n')}`);
+  log(`${stamp()} ${anyFailed ? 'AWARIA' : incomplete ? 'PRZEJŚCIE NIEPEŁNE' : 'OK'}: ${reports.join(' || ')}${anyFailed && incomplete ? ' | przejście niepełne' : ''} | sygnał życia: ${beat}`);
+  if (undelivered || incomplete) return 2;
   return anyFailed ? 1 : 0;
 }
 

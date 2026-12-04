@@ -1,0 +1,34 @@
+# systemd USER unit of the KAL-Med site monitor: one pass over all sites, then it exits.
+# Lives in ~/.config/systemd/user/ of the monitor's own unprivileged user. See deploy/README.md.
+
+[Unit]
+Description=KAL-Med site monitor: one pass over all sites
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/kalmed-monitor/app/monitor
+
+# Secrets (Telegram bot token, chat id, heartbeat address): written by the owner, mode 600.
+# Without the file the unit fails loudly instead of running a monitor that cannot raise an alarm.
+EnvironmentFile=%h/.config/kalmed-monitor/env
+
+# Temporary files of Node.js and of the browser stay on the monitor's own file system (/tmp is shared).
+Environment=TMPDIR=%h/tmp
+ExecStartPre=/usr/bin/mkdir -p %h/tmp
+
+ExecStart=%h/node/bin/node monitor.mjs --config-dir config/production --state-dir %h/kalmed-monitor/var
+
+# A pass may never run across the full hour (agreed with the Trade-AI side): started at minute 5,
+# 15, ... it is stopped after 225 s and killed 10 s later at the latest, so it ends within four
+# minutes. The program's own budget (passBudgetSeconds in config/production/settings.json) is lower,
+# so a slow site normally ends in a report and not in this timeout.
+TimeoutStartSec=225
+TimeoutStopSec=10
+
+# Exit code 1 = a site is down and the owner was told: the monitor did its job.
+# Exit code 2 = the monitor could not do its job: the unit shows as failed.
+SuccessExitStatus=1
+
+# If memory runs short, the kernel takes the monitor first.
+OOMScoreAdjust=500
+Nice=10

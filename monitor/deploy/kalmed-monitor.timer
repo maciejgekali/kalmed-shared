@@ -1,0 +1,15 @@
+# systemd USER timer of the KAL-Med site monitor. Lives in ~/.config/systemd/user/.
+# The minutes were named by the Trade-AI side (2026-12-04): the real-money bot works at the full
+# hour, so passes start at minute 5, 15, 25, 35, 45, 55 and end within four minutes.
+# Do not change the minutes without asking the Trade-AI side.
+
+[Unit]
+Description=KAL-Med site monitor: a pass at minutes 5, 15, 25, 35, 45 and 55
+
+[Timer]
+OnCalendar=*:05/10
+AccuracySec=1s
+# On purpose: no RandomizedDelaySec and no Persistent. A missed pass is not made up for at another minute.
+
+[Install]
+WantedBy=timers.target

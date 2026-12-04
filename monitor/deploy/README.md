@@ -1,0 +1,121 @@
+# Monitor na maszynie w OVHcloud – instalacja i obsługa
+
+Monitor działa na maszynie właściciela, na której pracuje projekt Trade-AI (bot handlujący prawdziwymi pieniędzmi). Jest tam drugim lokatorem: ma własnego użytkownika `kalmedmon` bez uprawnień administratora i twarde limity. **Boty mają pierwszeństwo.** Ten plik opisuje warunki uzgodnione z sesją Trade-AI, instalację i codzienną obsługę.
+
+**Stan na 04.12.2026 (późny wieczór):** maszyna jest przygotowana przez sesję Trade-AI (04.12.2026), pliki z tego katalogu są napisane. **Na maszynie nic jeszcze nie jest zainstalowane; kroki instalacji poniżej nie były tam wykonywane.**
+
+## Warunki uzgodnione z sesją Trade-AI (odpowiedź z 04.12.2026)
+
+Źródło: `C:\Projects\Trade-AI\NOTE_FOR_APTEKA_SESSION_monitor-on-vps.md`; po stronie Trade-AI zapis jest w `deploy/README.md`, część „Second tenant”.
+
+| Sprawa | Ustalenie |
+|---|---|
+| Logowanie | `ssh -i ~/.ssh/kalmed_monitor_vps kalmedmon@178.32.38.238`; tylko ten użytkownik, bez sudo, bez przekierowywania portów |
+| Katalog domowy | `/home/kalmedmon`, **osobny system plików 3 GB** na wszystko: Node.js, pakiety, przeglądarka, dzienniki, zrzuty ekranu |
+| Pamięć | dławienie powyżej 1 GB, ubicie przy 1500 MB, bez pamięci wymiany |
+| Procesor | najwyżej jeden rdzeń, niski priorytet |
+| Procesy | najwyżej 512 (procesy i wątki razem) |
+| Minuty zegara | **5, 15, 25, 35, 45, 55**; przejście trwa najwyżej cztery minuty. Bot pracuje o pełnej godzinie |
+| Ręczne przejścia | **nie uruchamiać między minutą 58 a 02** |
+| Adres `localhost` | każde połączenie użytkownika `kalmedmon` z `127.0.0.0/8` i `::1` jest odrzucane (poza DNS). Żadnego lokalnego serwera, portu debugowania przeglądarki ani pośrednika. Testy z `tests/` na maszynie nie zadziałają i nie są tam uruchamiane |
+| Pliki tymczasowe | tylko w katalogu domowym: `TMPDIR=/home/kalmedmon/tmp` (katalog `/tmp` jest wspólny z botami) |
+| Biblioteki systemowe | zainstalowane przez sesję Trade-AI. **Nie uruchamiać `playwright install --with-deps` ani `install-deps`** (wołają sudo) |
+| Piaskownica przeglądarki | **włączona** (decyzja właściciela z 04.12.2026). Zgodę na nią daje profil AppArmor, który obejmuje tylko pliki `chrome`, `headless_shell` i `chrome-headless-shell` w `/home/kalmedmon/.cache/ms-playwright/chromium*/`. Nie ustawiać `PLAYWRIGHT_BROWSERS_PATH`. Gdy przeglądarka nie startuje („No usable sandbox”), **nie** wyłączać piaskownicy: zgłosić przez właściciela pełną ścieżkę pliku przeglądarki i treść błędu |
+| Node.js | na maszynie go nie ma; własna kopia w katalogu domowym |
+| Pomiar | przed włączeniem zegara zmierzyć pierwsze przejścia (czas, szczyt pamięci, procesor) i podać właścicielowi |
+
+Sesja Trade-AI może w każdej chwili zatrzymać wszystko, co należy do monitora: `sudo systemctl stop user@1002.service`; na stałe: `sudo loginctl disable-linger kalmedmon`. Maszyna bywa restartowana po aktualizacjach jądra; zegar wraca wtedy sam.
+
+**Ryzyko, którego limity nie usuwają** (z audytu Trade-AI): ucieczka z przeglądarki przez błąd jądra odsłoniłaby klucze trzymane na tej maszynie. Rada tamtej sesji dla właściciela: przenieść monitor na własny serwer najpóźniej przed pełnym uruchomieniem Trade-AI.
+
+Właściciel wspomniał o trzech kolejnych projektach do pilnowania. Limity zostają: więcej stron wydłuża przejście, nie obciąża mocniej. Gdy jedno przejście przestanie się mieścić w czterech minutach, strony trzeba rozdzielić na kilka przejść (osobne katalogi ustawień i osobne zegary w minutach uzgodnionych z Trade-AI).
+
+## Jak przejście mieści się w czterech minutach
+
+- Plik usługi zatrzymuje przejście po 225 s i ubija je najpóźniej 10 s później.
+- Program sam kończy pracę przeglądarki po 175 s (`passBudgetSeconds` w `config/production/settings.json`); pozostałe sekundy są na wiadomość na Telegram i sygnał życia. Dzięki temu wolna strona kończy się zgłoszeniem, a nie ubitym programem.
+- Sprawdzenie, na które zabrakło czasu, nie jest ani awarią, ani potwierdzeniem, że strona działa: stan strony się nie zmienia, przejście kończy się kodem 2, a sygnał życia idzie jako „awaria” z opisem „PRZEJŚCIE NIEPEŁNE”.
+- Awaria, na której powtórne sprawdzenie zabrakło czasu, jest zgłaszana od razu, z dopiskiem „Sprawdzone raz”.
+- Rachunek dla strony, która nie odpowiada wcale (sklep, dwa języki, krok czeka najwyżej 25 s): 25 + 25 + 60 s przerwy + 25 + 25 = 160 s.
+
+## Układ na maszynie
+
+| Ścieżka | Co to |
+|---|---|
+| `~/node/` | Node.js (własna kopia) |
+| `~/kalmed-monitor/app/` | kod: zawartość katalogu `monitor/` z tego repozytorium; plik `COMMIT` mówi, z którego commita |
+| `~/kalmed-monitor/var/` | stan (czy trwa awaria) i zrzuty ekranu z awarii (ostatnich 20) |
+| `~/.config/kalmed-monitor/env` | sekrety, tryb 600, wpisuje właściciel |
+| `~/.config/systemd/user/` | `kalmed-monitor.service` i `kalmed-monitor.timer` |
+| `~/.cache/ms-playwright/` | przeglądarka (domyślne miejsce Playwrighta) |
+| `~/tmp/` | pliki tymczasowe |
+
+Dziennik przejść prowadzi systemd: `journalctl --user -u kalmed-monitor.service`.
+
+## Wysyłka kodu na maszynę
+
+Maszyna nie ma dostępu do GitHuba i nie trzyma klucza do repozytorium. Kod wysyła się z laptopa właściciela przez SSH (Git Bash, katalog repozytorium):
+
+```text
+monitor/deploy/push-to-server.sh kalmedmon@178.32.38.238
+```
+
+Skrypt wysyła tylko to, co jest zatwierdzone w Git (`HEAD`), podmienia cały katalog `~/kalmed-monitor/app`, nie rusza stanu ani sekretów i odmawia, gdy właśnie trwa przejście. Gdy zmienił się `package-lock.json`, wypisuje, że trzeba ponowić `npm ci` (i instalację przeglądarki, jeśli zmieniła się wersja Playwrighta).
+
+## Pierwsza instalacja (kroki; niewykonane)
+
+Wszystko jako `kalmedmon`, poza minutami 58–02. W każdej sesji najpierw: `export TMPDIR=$HOME/tmp PATH=$HOME/node/bin:$PATH; mkdir -p $TMPDIR`.
+
+1. **Node.js** (wydanie LTS, to samo główne wydanie co na laptopie; `<wersja>` np. `v24.x.y`):
+
+   ```text
+   cd ~ && curl -fsSLO https://nodejs.org/dist/<wersja>/node-<wersja>-linux-x64.tar.xz
+   curl -fsSL https://nodejs.org/dist/<wersja>/SHASUMS256.txt | grep " node-<wersja>-linux-x64.tar.xz$" | sha256sum -c -
+   mkdir -p ~/node && tar -xJf node-<wersja>-linux-x64.tar.xz -C ~/node --strip-components=1 && rm node-<wersja>-linux-x64.tar.xz
+   ```
+
+2. **Kod:** z laptopa `monitor/deploy/push-to-server.sh kalmedmon@178.32.38.238`.
+3. **Pakiety i przeglądarka** (sama przeglądarka bez okna, ok. 290 MB, bez `--with-deps`):
+
+   ```text
+   cd ~/kalmed-monitor/app/monitor && npm ci --omit=dev && npm run browser:install
+   ```
+
+4. **Przejście próbne z pomiarem**, bez sekretów i bez wysyłania czegokolwiek (`--dry-run`):
+
+   ```text
+   cd ~/kalmed-monitor/app/monitor && systemd-run --user --wait --collect -p MemoryAccounting=yes \
+     --setenv=TMPDIR=$HOME/tmp --working-directory=$PWD \
+     $HOME/node/bin/node monitor.mjs --config-dir config/production --state-dir $HOME/kalmed-monitor/var-proba --dry-run
+   ```
+
+   Wynik (czas, szczyt pamięci, czas procesora) trafia do właściciela przed włączeniem zegara. Gdy zapora sklepu odeśle monitor do testu „czy jesteś człowiekiem”, program zgłosi „monitor zablokowany”; wyjątek w Cloudflare albo SiteGround dodaje właściciel.
+5. **Sekrety** (wpisuje właściciel; plik `~/.config/kalmed-monitor/env`, tryb 600):
+
+   ```text
+   KALMED_MONITOR_TELEGRAM_TOKEN=...
+   KALMED_MONITOR_TELEGRAM_CHAT_ID=...
+   KALMED_MONITOR_HEARTBEAT_URL=...
+   ```
+
+6. **Zegar:**
+
+   ```text
+   mkdir -p ~/.config/systemd/user && cp ~/kalmed-monitor/app/monitor/deploy/kalmed-monitor.{service,timer} ~/.config/systemd/user/
+   systemctl --user daemon-reload && systemctl --user enable --now kalmed-monitor.timer
+   ```
+
+## Obsługa
+
+| Potrzeba | Polecenie (jako `kalmedmon`) |
+|---|---|
+| Kiedy następne przejście | `systemctl --user list-timers kalmed-monitor.timer` |
+| Wynik ostatnich przejść | `journalctl --user -u kalmed-monitor.service -n 20 --no-pager` |
+| Przejście teraz (poza minutami 58–02) | `systemctl --user start kalmed-monitor.service` |
+| Wstrzymać monitor | `systemctl --user disable --now kalmed-monitor.timer` |
+| Zajętość dysku | `df -h ~ && du -sh ~/node ~/kalmed-monitor ~/.cache/ms-playwright ~/tmp` |
+| Która wersja kodu | `cat ~/kalmed-monitor/app/COMMIT` |
+
+Wynik usługi: kod 0 – wszystko działa; kod 1 – awaria strony, właściciel powiadomiony (systemd pokazuje usługę jako poprawnie zakończoną); kod 2 – monitor nie mógł zrobić swojego (usługa „failed”).
+
+Zmiana plików `kalmed-monitor.service` albo `kalmed-monitor.timer`: po wysyłce kodu skopiować je ponownie (krok 6) i wykonać `systemctl --user daemon-reload`. Minut zegara nie zmienia się bez zgody strony Trade-AI.

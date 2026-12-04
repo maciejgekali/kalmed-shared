@@ -22,7 +22,8 @@ for (let i = 0; i < argv.length; i++) {
 }
 if (urls.length === 0) { console.error('użycie: node tools/style-report.mjs <adres> [<adres> ...] [--probe "<selektor>|<właściwość>" ...]'); process.exit(2); }
 
-const browser = await chromium.launch();
+// With Chromium's own sandbox, as the monitor runs it.
+const browser = await chromium.launch({ chromiumSandbox: true });
 try {
   for (const url of urls) {
     const host = new URL(url).host;

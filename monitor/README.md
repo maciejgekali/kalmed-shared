@@ -4,13 +4,15 @@ Sprawdza z zewnątrz, w **prawdziwej przeglądarce**, czy strony działają tak,
 
 Powstał po awarii sklepu z 03.12.2026: strona główna otwierała się poprawnie, a błąd krytyczny pojawiał się na stronie produktu i w koszyku, więc zwykły monitor „czy strona odpowiada” by go nie zauważył.
 
-**Stan na 04.12.2026:** wersja 2 (przeglądarka, wiele stron, wykrywanie zepsutego stylu) jest napisana i sprawdzona na kopii lokalnej sklepu, łącznie z odtworzoną awarią z 03.12. **Monitor nie jest jeszcze nigdzie zainstalowany.** Skonfigurowana jest jedna strona: sklep `apteka.kalmed.co.uk`. Plik strony `kalmed.co.uk` dopisze sesja tamtego projektu (decyzja właściciela z 04.12: strona główna i wykrywanie zepsutego stylu). Plan etapów i otwarte sprawy: plik przekazania projektu sklepu (`AGENT_HANDOVER.md`, sekcje 0 i 7).
+**Stan na 04.12.2026:** wersja 2 (przeglądarka, wiele stron, wykrywanie zepsutego stylu) jest napisana i sprawdzona na kopii lokalnej sklepu, łącznie z odtworzoną awarią z 03.12. **Monitor nie jest jeszcze nigdzie zainstalowany.** Maszyna w OVHcloud jest przygotowana przez sesję Trade-AI; warunki, pliki zegara i kroki instalacji: [`deploy/README.md`](deploy/README.md). Skonfigurowana jest jedna strona: sklep `apteka.kalmed.co.uk`. Plik strony `kalmed.co.uk` dopisze sesja tamtego projektu (decyzja właściciela z 04.12: strona główna i wykrywanie zepsutego stylu). Plan etapów i otwarte sprawy: plik przekazania projektu sklepu (`AGENT_HANDOVER.md`, sekcje 0 i 7).
 
 ## Jak działa
 
 - Program `monitor.mjs` (Node.js 20 lub nowszy) steruje przeglądarką Chromium bez okna przez bibliotekę Playwright. Jedno uruchomienie = jedno przejście wszystkich stron po kolei, jedna przeglądarka naraz, potem program się kończy. Uruchamia go zegar systemowy (docelowo co 10 minut).
 - Przeglądarka ładuje **tylko monitorowaną stronę**. Zapytania do innych adresów (statystyki, reklamy, czcionki, osadzone treści) są blokowane, więc monitor nie pojawia się w statystykach Google, a na maszynie nie działają cudze skrypty.
 - Nieudane przejście jest powtarzane po 60 s. Alarm idzie dopiero, gdy powtórka też się nie uda.
+- Przeglądarka działa z własną piaskownicą (ustawienie `chromiumSandbox`, domyślnie włączone). Gdy nie może z nią wystartować, monitor zgłasza, że nie uruchomił przeglądarki; sam piaskownicy nie wyłącza.
+- Przejście może mieć limit czasu (`passBudgetSeconds`; na produkcji 175 s, bo zegar na maszynie ubija przejście przed upływem czterech minut). Sprawdzenie, na które zabrakło czasu, nie jest ani awarią, ani potwierdzeniem, że strona działa: stan strony się nie zmienia, a sygnał życia idzie jako „awaria” z opisem „PRZEJŚCIE NIEPEŁNE”. Awaria, na której powtórkę zabrakło czasu, jest zgłaszana z dopiskiem „Sprawdzone raz”.
 - W czasie awarii: jedna wiadomość na początku, przypomnienie co 30 minut, wiadomość o powrocie do normy. Każda strona ma własny stan, więc awaria jednej nie zagłusza drugiej.
 - Przy każdej awarii zostaje zrzut ekranu tego, co widziała przeglądarka (katalog `failures`, ostatnich 20).
 - Zapora, która pokaże monitorowi test „czy jesteś człowiekiem” (Cloudflare, SiteGround), jest zgłaszana osobno jako „monitor zablokowany”, a nie jako awaria strony.
@@ -63,7 +65,8 @@ Każde przejście zostawia w sklepie jedną sesję gościa z koszykiem na język
 | `config/production/` | ustawienia dla produkcji: `settings.json` i jeden plik na stronę w `sites/` |
 | `config/local/` | to samo dla kopii lokalnej sklepu (`http://localhost:8080`) |
 | `tests/monitor.test.mjs` | testy w prawdziwej przeglądarce z atrapą sklepu, Telegrama i healthchecks.io |
-| `NOTE_FOR_TRADE_AI_SESSION.md` | wymagania wobec maszyny, na której monitor ma działać |
+| `deploy/` | maszyna docelowa: warunki uzgodnione z Trade-AI, kroki instalacji i obsługa (`README.md`), pliki zegara systemd, skrypt wysyłki kodu `push-to-server.sh` |
+| `NOTE_FOR_TRADE_AI_SESSION.md` | prośba do sesji Trade-AI z 04.12.2026 (wymagania wobec maszyny); odpowiedź jest streszczona w `deploy/README.md` |
 
 ## Jak dodać stronę
 
@@ -153,14 +156,15 @@ npm test
 - `--headed`: pokazuje okno przeglądarki, żeby zobaczyć przejście na własne oczy.
 - `--only <nazwa>`: tylko jedna strona.
 - `--state-dir <katalog>`: gdzie program pamięta, czy trwa awaria, i gdzie zapisuje zrzuty ekranu (domyślnie `var/` w katalogu ustawień; nie jest śledzony przez Git).
-- Kod wyjścia: 0 – wszystkie strony działają; 1 – awaria potwierdzona i zgłoszona; 2 – monitor nie mógł zrobić swojego (przeglądarka się nie uruchomiła, brak internetu, wiadomość niewysłana).
+- Kod wyjścia: 0 – wszystkie strony działają; 1 – awaria potwierdzona i zgłoszona; 2 – monitor nie mógł zrobić swojego (przeglądarka się nie uruchomiła, brak internetu, wiadomość niewysłana, zabrakło czasu na część sprawdzeń).
 
 ## Co sprawdzono 04.12.2026
 
-- 26 testów automatycznych przechodzi (17 poniżej i 9 dotyczących stylu): sklep zdrowy; błąd krytyczny w mini-koszyku (alarm, cisza, przypomnienie, powrót); błąd serwera po kliknięciu „Dodaj do koszyka”; przycisk, który nie reaguje, choć strony odpowiadają 200; skrypty zamówienia, które się nie uruchomiły; błąd przy przeliczaniu zamówienia; zapora; produkt testowy niedostępny; dwie strony naraz z osobnym stanem; nagłówek dla zapory; Telegram odmawia; maszyna bez internetu; strona nieosiągalna; przeglądarka się nie uruchamia; błędny plik ustawień. Zapytanie do obcego adresu ani razu nie wyszło.
+- 29 testów automatycznych przechodzi (17 poniżej, 9 dotyczących stylu i 3 dotyczące limitu czasu przejścia), wszystkie z włączoną piaskownicą przeglądarki (Windows): sklep zdrowy; błąd krytyczny w mini-koszyku (alarm, cisza, przypomnienie, powrót); błąd serwera po kliknięciu „Dodaj do koszyka”; przycisk, który nie reaguje, choć strony odpowiadają 200; skrypty zamówienia, które się nie uruchomiły; błąd przy przeliczaniu zamówienia; zapora; produkt testowy niedostępny; dwie strony naraz z osobnym stanem; nagłówek dla zapory; Telegram odmawia; maszyna bez internetu; strona nieosiągalna; przeglądarka się nie uruchamia; błędny plik ustawień. Zapytanie do obcego adresu ani razu nie wyszło.
 - Styl (9 testów): arkusz z odpowiedzią 404 (alarm, przypomnienie, powrót); strona HTML podana zamiast arkusza; strona bez żadnego arkusza; pusty arkusz; za mało reguł; element wyglądający inaczej; reguła dla elementu, którego nie ma; arkusz z listy `ignore`; błędny blok `style`.
+- Limit czasu przejścia (3 testy): wolny sklep, na którego sprawdzenie zabrakło czasu (bez alarmu o stronie, sygnał życia „awaria” z opisem, kod 2); sklep w stanie awarii nie dostaje wiadomości „znów działa”, dopóki sprawdzenie nie przejdzie w całości; awaria bez czasu na powtórkę (alarm z dopiskiem „Sprawdzone raz”).
 - Kopia lokalna sklepu: oba języki przechodzą, po ok. 10 s na język, razem ze sprawdzaniem stylu (najmniej 1995 reguł CSS na stronie przy progu 1000). Próba z celowo błędnym oczekiwaniem (kolor przycisku) dała alarm ze zrzutem ekranu.
 - Odczyt dwóch publicznych stron sklepu na produkcji pomocnikiem `style-report` (bez koszyka): styl jest tam sklejony przez WP-Optimize w pliki `wp-content/cache/wpo-minify/…`, liczba reguł taka sama jak lokalnie (2184 i 2049), obie reguły z pliku strony spełnione.
 - **Odtworzona awaria z 03.12** (kopia lokalna, WooCommerce Multilingual 5.9.2 przy WPML 5.2.0): w dzienniku sklepu ten sam błąd co na produkcji (`get_multi_currency() on null` w pasku darmowej dostawy Blocksy). Strona główna dalej zwracała 200, a monitor zgłosił awarię w obu językach na kroku „strona produktu”, ze zrzutem ekranu. Po przywróceniu wersji 5.7.0 wysłał wiadomość o powrocie do normy, a przy następnym przejściu milczał.
 - Zużycie zasobów (pomiar próbny 04.12, laptop z Windows, jedna strona w dwóch językach): przeglądarka do 378 MB pamięci, Node.js 121 MB, cztery procesy przeglądarki.
-- **Nie sprawdzono:** zepsucia prawdziwych plików stylu na kopii lokalnej (wymagałoby uszkodzenia motywu; zrobione tylko na atrapie w testach), działania na Linuksie i na maszynie docelowej, zachowania Cloudflare i SiteGround wobec ruchu z tej maszyny, prawdziwej wysyłki na Telegram i do healthchecks.io, przejścia na produkcji sklepu, strony `kalmed.co.uk`.
+- **Nie sprawdzono:** piaskownicy przeglądarki na Linuksie i plików zegara systemd (nie były nigdzie uruchomione), zepsucia prawdziwych plików stylu na kopii lokalnej (wymagałoby uszkodzenia motywu; zrobione tylko na atrapie w testach), działania na Linuksie i na maszynie docelowej, zachowania Cloudflare i SiteGround wobec ruchu z tej maszyny, prawdziwej wysyłki na Telegram i do healthchecks.io, przejścia na produkcji sklepu, strony `kalmed.co.uk`.

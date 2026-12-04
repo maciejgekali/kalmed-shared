@@ -10,7 +10,7 @@ import { after, before, beforeEach, test } from 'node:test';
 import { normalizeSite, runMonitor } from '../monitor.mjs';
 
 const TOKEN = 'TEST-TOKEN-123';
-const fake = { mode: 'ok', extraCss: false, telegramStatus: 200, messages: [], pings: [], trackerHits: 0, secretSeen: [] };
+const fake = { mode: 'ok', extraCss: false, slowMs: 0, telegramStatus: 200, messages: [], pings: [], pingBodies: [], trackerHits: 0, secretSeen: [] };
 let server;
 let tracker;
 let base;
@@ -44,7 +44,12 @@ before(async () => {
       const url = new URL(req.url, 'http://x');
       const lang = url.pathname.startsWith('/en/') ? '/en' : '';
       const path = url.pathname.replace(/^\/en(?=\/)/, '');
-      const send = (status, text, headers = {}) => { res.writeHead(status, { 'content-type': 'text/html; charset=utf-8', ...headers }); res.end(text); };
+      const service = path.startsWith('/bot') || path.startsWith('/hc/') || path === '/control';
+      const send = (status, text, headers = {}) => {
+        const answer = () => { res.writeHead(status, { 'content-type': 'text/html; charset=utf-8', ...headers }); res.end(text); };
+        // A slow shop: every answer of the site itself is held back.
+        if (fake.slowMs && !service) setTimeout(answer, fake.slowMs); else answer();
+      };
       const json = (obj) => send(200, JSON.stringify(obj), { 'content-type': 'application/json' });
       const inCart = /woocommerce_items_in_cart=1/.test(req.headers.cookie || '');
       if (req.headers['x-kalmed-monitor']) fake.secretSeen.push(req.headers['x-kalmed-monitor']);
@@ -53,7 +58,7 @@ before(async () => {
         if (fake.telegramStatus === 200) fake.messages.push(JSON.parse(body).text);
         return send(fake.telegramStatus, '{}');
       }
-      if (path.startsWith('/hc/')) { fake.pings.push(path); return send(200, 'OK'); }
+      if (path.startsWith('/hc/')) { fake.pings.push(path); fake.pingBodies.push(body); return send(200, 'OK'); }
       if (path === '/control') return send(204, '');
       if (path === '/favicon.ico') return send(204, '');
       if (path === '/style.css') {
@@ -109,7 +114,7 @@ before(async () => {
 
 after(() => { server.close(); tracker.close(); });
 
-beforeEach(() => { Object.assign(fake, { mode: 'ok', extraCss: false, telegramStatus: 200, messages: [], pings: [], trackerHits: 0, secretSeen: [] }); });
+beforeEach(() => { Object.assign(fake, { mode: 'ok', extraCss: false, slowMs: 0, telegramStatus: 200, messages: [], pings: [], pingBodies: [], trackerHits: 0, secretSeen: [] }); });
 
 const shop = (overrides = {}) => normalizeSite('sklep', {
   name: 'Sklep testowy', baseUrl: base, type: 'woocommerce-purchase',
@@ -305,18 +310,60 @@ test('site unreachable while the internet works: alarm', async () => {
 test('browser that does not start: exit code 2 and a failed heartbeat, no message about the sites', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'kalmed-monitor-'));
   const logLines = [];
+  let asked = null;
   const code = await runMonitor({
     settings: { telegramApiBase: base, controlUrl: `${base}/control` },
     sites: [shop(onePL)],
     env: { KALMED_MONITOR_TELEGRAM_TOKEN: TOKEN, KALMED_MONITOR_TELEGRAM_CHAT_ID: '42', KALMED_MONITOR_HEARTBEAT_URL: `${base}/hc/abc` },
     stateDir: dir,
     log: (l) => logLines.push(l),
-    launch: async () => { throw new Error('browser executable is missing'); },
+    launch: async (options) => { asked = options; throw new Error('browser executable is missing'); },
   });
   assert.equal(code, 2);
   assert.deepEqual(fake.messages, []);
   assert.deepEqual(fake.pings, ['/hc/abc/fail']);
   assert.match(logLines.join('\n'), /MONITOR NIE URUCHOMIŁ PRZEGLĄDARKI/);
+  assert.equal(asked.sandbox, true, 'the browser is asked for with its sandbox on');
+});
+
+// --- Time budget of a pass: where a timer kills the program after a fixed time, a slow site must
+// --- end in a report, not in a killed program.
+
+test('pass that runs out of its time budget: no alarm about the site, a failed heartbeat that says why, exit code 2', async () => {
+  const t = setup({ settings: { stepTimeoutSeconds: 20, passBudgetSeconds: 8 } });
+  fake.slowMs = 1500;
+  assert.equal(await t.run(), 2);
+  assert.deepEqual(fake.messages, []);
+  assert.deepEqual(fake.pings, ['/hc/abc/fail']);
+  assert.match(fake.pingBodies[0], /PRZEJŚCIE NIEPEŁNE: zabrakło czasu w tym przejściu \(limit 8 s\)/);
+  assert.match(t.logLines.at(-1), /PRZEJŚCIE NIEPEŁNE: Sklep testowy: PL NIE SPRAWDZONO \[[^\]]+\] zabrakło czasu w tym przejściu \(przerwane po \d+ s\) \| EN NIE SPRAWDZONO \[start\]/);
+  assert.equal(JSON.parse(readFileSync(join(t.stateDir, 'sklep.json'), 'utf8')).down, false);
+  assert.ok(!existsSync(t.artifactsDir), 'no screenshot of a check that was only cut short');
+});
+
+test('shop that was down and a pass that runs out of time: no "works again" until every check went through', async () => {
+  const t = setup({ sites: [shop(onePL)], settings: { stepTimeoutSeconds: 20 } });
+  fake.mode = 'fatal';
+  assert.equal(await t.run(), 1);
+  assert.match(fake.messages[0], /Sprawdzone dwa razy w odstępie 0 s\./);
+
+  fake.mode = 'ok';
+  fake.slowMs = 1500;
+  assert.equal(await t.run({ passBudgetSeconds: 6 }), 2);
+  assert.equal(fake.messages.length, 1);
+  assert.equal(JSON.parse(readFileSync(join(t.stateDir, 'sklep.json'), 'utf8')).down, true);
+
+  fake.slowMs = 0;
+  assert.equal(await t.run(), 0);
+  assert.match(fake.messages[1], /🟢 Sklep testowy: ścieżka zakupu znów działa/);
+});
+
+test('failure with no time left for the second look: the alarm says it was seen once', async () => {
+  const t = setup({ sites: [shop(onePL)], settings: { retryDelaySeconds: 30, passBudgetSeconds: 20 } });
+  fake.mode = 'fatal';
+  assert.equal(await t.run(), 1);
+  assert.equal(fake.messages.length, 1);
+  assert.match(fake.messages[0], /PL: krok „mini-koszyk” – strona błędu krytycznego WordPressa \(HTTP 500\)\nSprawdzone raz: na powtórkę zabrakło czasu w tym przejściu\./);
 });
 
 test('site file with a mistake is refused with a clear reason', () => {
