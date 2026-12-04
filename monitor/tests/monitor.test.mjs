@@ -10,7 +10,7 @@ import { after, before, beforeEach, test } from 'node:test';
 import { normalizeSite, runMonitor } from '../monitor.mjs';
 
 const TOKEN = 'TEST-TOKEN-123';
-const fake = { mode: 'ok', telegramStatus: 200, messages: [], pings: [], trackerHits: 0, secretSeen: [] };
+const fake = { mode: 'ok', extraCss: false, telegramStatus: 200, messages: [], pings: [], trackerHits: 0, secretSeen: [] };
 let server;
 let tracker;
 let base;
@@ -18,7 +18,8 @@ let trackerBase;
 let closedPort;
 
 const FATAL_PAGE = '<html><body><div class="wp-die-message"><p>W witrynie wystąpił błąd krytyczny.</p></div></body></html>';
-const html = (body) => `<!doctype html><html><head><meta charset="utf-8"><title>Sklep testowy</title></head><body>${body}</body></html>`;
+const CSS = 'header#top{display:flex}body{font-family:Arial}.single_add_to_cart_button{padding:4px}form.wpcf7-form{display:block}';
+const html = (body) => `<!doctype html><html><head><meta charset="utf-8"><title>Sklep testowy</title>${fake.mode === 'no-css' ? '' : '<link rel="stylesheet" href="/style.css">'}${fake.extraCss ? '<link rel="stylesheet" href="/extra.css">' : ''}</head><body>${body}</body></html>`;
 
 function listen(handler) {
   return new Promise((done) => {
@@ -55,6 +56,13 @@ before(async () => {
       if (path.startsWith('/hc/')) { fake.pings.push(path); return send(200, 'OK'); }
       if (path === '/control') return send(204, '');
       if (path === '/favicon.ico') return send(204, '');
+      if (path === '/style.css') {
+        if (fake.mode === 'css-404') return send(404, html('<h1>Nie znaleziono</h1>'));
+        if (fake.mode === 'css-html') return send(200, html('<h1>Strona zamiast pliku</h1>'));
+        if (fake.mode === 'css-empty') return send(200, '', { 'content-type': 'text/css' });
+        return send(200, fake.mode === 'css-changed' ? 'body{margin:0}' : CSS, { 'content-type': 'text/css' });
+      }
+      if (path === '/extra.css') return send(404, 'brak', { 'content-type': 'text/plain' });
       if (fake.mode === 'challenge') return send(403, '<title>Just a moment...</title>', { 'cf-mitigated': 'challenge' });
 
       if (path === '/' && url.searchParams.has('p')) {
@@ -91,8 +99,8 @@ before(async () => {
         const script = fake.mode === 'checkout-scripts-dead' ? '' : `<script>fetch('${lang}/?wc-ajax=update_order_review', { method: 'POST' });</script>`;
         return send(200, html(`<form class="checkout"><input type="hidden" name="woocommerce-process-checkout-nonce" value="n"><button type="button" id="place_order">Kupuję i płacę</button></form>${script}`));
       }
-      if (path === '/kontakt/') return send(200, html(fake.mode === 'contact-broken' ? '<h1>Kontakt</h1>' : '<h1>Kontakt</h1><form class="wpcf7-form"><input name="email"></form>'));
-      if (path === '/') return send(200, html('<header id="top">KAL-Med</header><main>Witamy</main>'));
+      if (path === '/kontakt/') return send(200, html(fake.mode === 'contact-broken' ? '<header id="top">KAL-Med</header><h1>Kontakt</h1>' : '<header id="top">KAL-Med</header><h1>Kontakt</h1><form class="wpcf7-form"><input name="email"></form>'));
+      if (path === '/') return send(200, html(`<link rel="stylesheet" href="${trackerBase}/font.css"><header id="top">KAL-Med</header><main>Witamy</main>`));
       return send(404, html('<h1>Nie znaleziono</h1>'));
     });
   });
@@ -101,7 +109,7 @@ before(async () => {
 
 after(() => { server.close(); tracker.close(); });
 
-beforeEach(() => { Object.assign(fake, { mode: 'ok', telegramStatus: 200, messages: [], pings: [], trackerHits: 0, secretSeen: [] }); });
+beforeEach(() => { Object.assign(fake, { mode: 'ok', extraCss: false, telegramStatus: 200, messages: [], pings: [], trackerHits: 0, secretSeen: [] }); });
 
 const shop = (overrides = {}) => normalizeSite('sklep', {
   name: 'Sklep testowy', baseUrl: base, type: 'woocommerce-purchase',
@@ -315,4 +323,102 @@ test('site file with a mistake is refused with a clear reason', () => {
   assert.throws(() => normalizeSite('x', { baseUrl: 'https://example.test/', type: 'pages', scenarios: [] }), /baseUrl/);
   assert.throws(() => normalizeSite('x', { baseUrl: 'https://example.test', type: 'nope', scenarios: [] }), /unknown type/);
   assert.throws(() => normalizeSite('x', { baseUrl: 'https://example.test', type: 'woocommerce-purchase', scenarios: [{ label: 'PL' }] }), /productIds/);
+});
+
+// --- Styling: the page answers, but is shown without (part of) its look.
+
+test('stylesheet of the site answers 404: alarm about the look, reminder, recovery', async () => {
+  const t = setup({ sites: [shop(onePL)] });
+  fake.mode = 'css-404';
+  assert.equal(await t.run(), 1);
+  assert.equal(fake.messages.length, 1);
+  assert.match(fake.messages[0], /🔴 Sklep testowy: strona wyświetla się bez stylu albo ze zepsutym stylem/);
+  assert.match(fake.messages[0], /PL: krok „strona produktu” – arkusz stylów nie wczytał się: \/style\.css \(HTTP 404\)/);
+  assert.ok(readdirSync(t.artifactsDir).some((f) => f.endsWith('_sklep_PL.png')), 'a screenshot of the unstyled page is kept');
+
+  assert.equal(await t.run({ reminderMinutes: 0 }), 1);
+  assert.match(fake.messages[1], /nadal zepsuty wygląd strony/);
+
+  fake.mode = 'ok';
+  assert.equal(await t.run(), 0);
+  assert.match(fake.messages[2], /🟢 Sklep testowy: strona znów wygląda poprawnie/);
+});
+
+test('an HTML page served in place of the stylesheet: alarm', async () => {
+  const t = setup({ sites: [shop(onePL)], settings: { stepTimeoutSeconds: 2 } });
+  fake.mode = 'css-html';
+  assert.equal(await t.run(), 1);
+  assert.match(fake.messages[0], /PL: krok „strona produktu” – strona nie ma żadnych stylów/);
+});
+
+test('page printed without any stylesheet, and a stylesheet that came back empty: alarm', async () => {
+  for (const mode of ['no-css', 'css-empty']) {
+    fake.mode = mode;
+    fake.messages.length = 0;
+    const t = setup({ sites: [shop(onePL)] });
+    assert.equal(await t.run(), 1, mode);
+    assert.match(fake.messages[0], /PL: krok „strona produktu” – strona nie ma żadnych stylów/, mode);
+  }
+});
+
+test('style check switched off in the site file: an unstyled page is not reported', async () => {
+  const t = setup({ sites: [shop({ ...onePL, style: { enabled: false } })] });
+  fake.mode = 'no-css';
+  assert.equal(await t.run(), 0);
+  assert.deepEqual(fake.messages, []);
+});
+
+test('fewer CSS rules than the site file expects: alarm', async () => {
+  const t = setup({ sites: [shop({ ...onePL, style: { minRules: 3 } })] });
+  assert.equal(await t.run(), 0);
+  fake.mode = 'css-changed';
+  assert.equal(await t.run(), 1);
+  assert.match(fake.messages[0], /strona ma za mało stylów \(1 reguł, oczekiwane co najmniej 3\)/);
+});
+
+test('style rules of the site file and of one page: an element that looks different is reported', async () => {
+  const sites = [clinic({
+    style: { checks: [{ selector: 'header#top', property: 'display', equals: 'flex' }] },
+    scenarios: [{ label: 'PL', pages: [
+      { path: '/', expect: ['header#top'] },
+      { path: '/kontakt/', expect: ['form.wpcf7-form'], style: { checks: [{ selector: 'form.wpcf7-form', property: 'display', not: 'none' }] } },
+    ] }],
+  })];
+  const t = setup({ sites });
+  const first = await t.run();
+  assert.equal(first, 0, fake.messages.join(' / '));
+  assert.deepEqual(fake.messages, []);
+  // The home page takes one stylesheet from another host: blocked, never fetched, named in the log.
+  assert.equal(fake.trackerHits, 0);
+  assert.match(t.logLines.at(-1), /arkusze stylów z innych adresów, niesprawdzane: 127\.0\.0\.1:\d+/);
+
+  fake.mode = 'css-changed';
+  assert.equal(await t.run(), 1);
+  assert.match(fake.messages[0], /🔴 Strona testowa: strona wyświetla się bez stylu albo ze zepsutym stylem/);
+  assert.match(fake.messages[0], /PL: krok „strona \/” – element „header#top” wygląda inaczej niż powinien: display = block, oczekiwane: flex/);
+});
+
+test('style rule for an element that is not on the page: reported', async () => {
+  const t = setup({ sites: [clinic({ style: { checks: [{ selector: 'nav.menu', property: 'display', not: 'none' }] } })] });
+  assert.equal(await t.run(), 1);
+  assert.match(fake.messages[0], /brak elementu „nav\.menu”, którego wygląd miał być sprawdzony/);
+});
+
+test('a second stylesheet that is missing: alarm, unless the site file lists it in style.ignore', async () => {
+  fake.extraCss = true;
+  const t = setup({ sites: [shop(onePL)] });
+  assert.equal(await t.run(), 1);
+  assert.match(fake.messages[0], /arkusz stylów nie wczytał się: \/extra\.css \(HTTP 404\)/);
+
+  fake.messages.length = 0;
+  const quiet = setup({ sites: [shop({ ...onePL, style: { ignore: ['/extra.css'] } })] });
+  assert.equal(await quiet.run(), 0);
+  assert.deepEqual(fake.messages, []);
+});
+
+test('style block with a mistake is refused with a clear reason', () => {
+  const site = (style, page = {}) => ({ baseUrl: 'https://example.test', type: 'pages', style, scenarios: [{ label: 'PL', pages: [{ path: '/', ...page }] }] });
+  assert.throws(() => normalizeSite('x', site({ checks: [{ selector: 'a' }] })), /every style check needs selector, property and one of/);
+  assert.throws(() => normalizeSite('x', site({ minRules: 'dużo' })), /minRules/);
+  assert.throws(() => normalizeSite('x', site(undefined, { style: { ignore: 'x' } })), /page \/: style\.ignore/);
 });

@@ -3,6 +3,21 @@
   "baseUrl": "https://apteka.kalmed.co.uk",
   "type": "woocommerce-purchase",
   "allowHosts": [],
+  "style": {
+    "minRules": 1000,
+    "checks": [
+      {
+        "selector": "#main-container",
+        "property": "display",
+        "equals": "flex"
+      },
+      {
+        "selector": "#header .ct-container",
+        "property": "max-width",
+        "not": "none"
+      }
+    ]
+  },
   "scenarios": [
     {
       "label": "PL",

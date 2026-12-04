@@ -48,7 +48,7 @@ Wspólne wtyczki WordPress dla kalmed.co.uk (`C:\Projects\kalmed.co.uk`) i sklep
 ## 7. Monitor stron (`monitor/`)
 
 - To nie jest wtyczka WordPress: nie trafia na serwer strony i nie dotyczą go punkty 3, 4 i 6. Opis i stan: `monitor/README.md`.
-- Jeden monitor dla wszystkich stron. Strona to plik w `monitor/config/production/sites/`, rodzaj sprawdzenia to plik w `monitor/scenarios/`. Sesja projektu danej strony dopisuje i poprawia swoje pliki; części wspólnej (`monitor.mjs`, `lib/`) nie zmienia pod jedną stronę.
+- Jeden monitor dla wszystkich stron. Strona to plik w `monitor/config/production/sites/`, rodzaj sprawdzenia to plik w `monitor/scenarios/`. Sesja projektu danej strony dopisuje i poprawia swoje pliki; części wspólnej (`monitor.mjs`, `lib/`) nie zmienia pod jedną stronę. Oczekiwania co do wyglądu jednej strony zapisuje się w bloku `style` jej pliku, nie w kodzie.
 - Sekrety (token bota Telegram, adres sygnału życia) żyją tylko na maszynie, na której monitor działa, w zmiennych środowiskowych. Nie trafiają do repozytorium, plików ustawień ani dzienników.
 - Monitor nigdy nie składa zamówienia, nie loguje się i nie wysyła formularzy poza dodaniem produktu do koszyka. Scenariusz, który miałby wysłać formularz (np. kontaktowy), wymaga wcześniejszej zgody właściciela.
 - Przeglądarka monitora ładuje tylko monitorowaną stronę; zapytań do obcych adresów nie odblokowujemy poza listą `allowHosts` danej strony.

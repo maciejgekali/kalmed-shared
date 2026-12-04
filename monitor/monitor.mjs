@@ -8,6 +8,7 @@ import { dirname, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { describeNavigationError, diagnose, shortUrl, StepFailure } from './lib/common.mjs';
+import { inspectStyle, mergeStyle, validateStyle } from './lib/style.mjs';
 import * as pages from './scenarios/pages.mjs';
 import * as purchase from './scenarios/woocommerce-purchase.mjs';
 
@@ -26,12 +27,20 @@ const DEFAULT_SETTINGS = {
   userAgentSuffix: 'KalmedMonitor/2.0',
 };
 
+// Used instead of the scenario's own wording when the only thing wrong is how the pages look.
+const LOOK_WORDING = {
+  down: 'strona wyświetla się bez stylu albo ze zepsutym stylem',
+  still: 'zepsuty wygląd strony',
+  up: 'strona znów wygląda poprawnie',
+};
+
 export function normalizeSite(id, raw) {
   const site = { allowHosts: [], ...raw, id };
   site.name = site.name || id;
   if (!/^https?:\/\/[^/]+$/.test(site.baseUrl || '')) throw new Error(`site ${id}: baseUrl must look like https://host (no trailing slash)`);
   const mod = SCENARIOS[site.type];
   if (!mod) throw new Error(`site ${id}: unknown type "${site.type}" (known: ${Object.keys(SCENARIOS).join(', ')})`);
+  validateStyle(site.style, `site ${id}`);
   if (!Array.isArray(site.scenarios) || site.scenarios.length === 0) throw new Error(`site ${id}: scenarios is empty`);
   for (const sc of site.scenarios) {
     if (!sc.label) throw new Error(`site ${id}: every scenario needs a label`);
@@ -75,6 +84,10 @@ async function runScenario({ browser, userAgent, settings, site, sc, secretHeade
   let page = null;
   const background = [];
   const pageErrors = [];
+  const styleFailures = [];
+  const foreignStyleHosts = new Set();
+  let fewestRules = null;
+  const noteStyleFailure = (url, what) => { if (!styleFailures.some((f) => f.url === url)) styleFailures.push({ url, ...what }); };
 
   try {
     context = await browser.newContext({
@@ -100,16 +113,29 @@ async function runScenario({ browser, userAgent, settings, site, sc, secretHeade
     page.on('pageerror', (err) => pageErrors.push(String(err?.message || err).slice(0, 200)));
     page.on('response', (r) => {
       try {
-        if (r.status() < 500 || new URL(r.url()).host !== siteHost) return;
-        if (['document', 'xhr', 'fetch'].includes(r.request().resourceType())) background.push({ url: r.url(), status: r.status() });
+        const host = new URL(r.url()).host;
+        const type = r.request().resourceType();
+        // A stylesheet of the site that the server refused: the page is shown without (part of) its styling.
+        if (type === 'stylesheet' && r.status() >= 400 && allowed.has(host)) noteStyleFailure(r.url(), { status: r.status() });
+        if (r.status() < 500 || host !== siteHost) return;
+        if (['document', 'xhr', 'fetch'].includes(type)) background.push({ url: r.url(), status: r.status() });
       } catch { /* a response of a closed page */ }
+    });
+    page.on('requestfailed', (req) => {
+      try {
+        if (req.resourceType() !== 'stylesheet' || !allowed.has(new URL(req.url()).host)) return;
+        const error = /ERR_[A-Z0-9_]+/.exec(req.failure()?.errorText || '')?.[0] || '';
+        // ERR_ABORTED: the browser left the page before the file arrived. Not a failure of the site.
+        if (error !== 'ERR_ABORTED' && error !== 'ERR_BLOCKED_BY_CLIENT') noteStyleFailure(req.url(), { error });
+      } catch { /* a request of a closed page */ }
     });
 
     const h = {
       stepTimeoutMs,
       step(name) { step = name; },
-      // Opens a page and refuses anything that is not a normal page of this site.
-      async open(url) {
+      // Opens a page and refuses anything that is not a normal page of this site, or a page of the
+      // site that is shown without its styling. `style`: extra style rules for this one page.
+      async open(url, { style } = {}) {
         let res;
         try { res = await page.goto(url, { waitUntil: 'domcontentloaded' }); }
         catch (err) { throw new StepFailure('network', describeNavigationError(err, settings.stepTimeoutSeconds)); }
@@ -120,6 +146,12 @@ async function runScenario({ browser, userAgent, settings, site, sc, secretHeade
         if (d) throw new StepFailure(d.kind, d.reason);
         const landed = new URL(page.url()).host;
         if (landed !== siteHost) throw new StepFailure('site', `przekierowanie poza stronę (${landed})`);
+        const look = await inspectStyle({
+          page, hosts: [...allowed], style: mergeStyle(site.style, style), failures: styleFailures, waitMs: Math.min(stepTimeoutMs, 10000),
+        });
+        for (const host of look.foreign) foreignStyleHosts.add(host);
+        if (look.rules !== null) fewestRules = fewestRules === null ? look.rules : Math.min(fewestRules, look.rules);
+        if (look.problem) throw new StepFailure('look', look.problem);
         return res;
       },
       // A background request with the browser's cookies, as the site's own scripts send it.
@@ -159,7 +191,7 @@ async function runScenario({ browser, userAgent, settings, site, sc, secretHeade
     };
 
     await mod.run({ page, context, site, sc, settings, h });
-    return { label: sc.label, ok: true, ms: Date.now() - started, pageErrors };
+    return { label: sc.label, ok: true, ms: Date.now() - started, pageErrors, foreignStyleHosts: [...foreignStyleHosts], fewestRules };
   } catch (err) {
     const failure = err instanceof StepFailure
       ? err
@@ -171,7 +203,7 @@ async function runScenario({ browser, userAgent, settings, site, sc, secretHeade
       screenshot = await page.screenshot({ path: file, timeout: 10000 }).then(() => file, () => null);
       pruneScreenshots(artifactsDir, settings.keepFailureScreenshots);
     }
-    return { label: sc.label, ok: false, step, kind: failure.kind, reason: failure.reason, ms: Date.now() - started, pageErrors, screenshot };
+    return { label: sc.label, ok: false, step, kind: failure.kind, reason: failure.reason, ms: Date.now() - started, pageErrors, screenshot, foreignStyleHosts: [...foreignStyleHosts] };
   } finally {
     if (context) await context.close().catch(() => {});
   }
@@ -313,18 +345,24 @@ export async function runMonitor({ settings: rawSettings = {}, sites, env = {}, 
     let message = null;
     if (failed.length) {
       const blockedOnly = failed.every((f) => f.kind === 'blocked');
+      // Every failed visit got through its steps' pages but found them without proper styling.
+      const lookOnly = failed.every((f) => f.kind === 'look');
+      const down = blockedOnly ? 'monitor został zablokowany i nie widzi strony' : lookOnly ? LOOK_WORDING.down : w.down;
+      const still = blockedOnly ? 'zablokowany monitor' : lookOnly ? LOOK_WORDING.still : w.still;
+      state.lookOnly = lookOnly;
       if (!state.down) {
         state.down = true;
         state.since = now();
-        message = `${blockedOnly ? '🟠' : '🔴'} ${site.name}: ${blockedOnly ? 'monitor został zablokowany i nie widzi strony' : w.down}\n${lines(siteResults)}\nSprawdzone dwa razy w odstępie ${settings.retryDelaySeconds} s. Godzina: ${clock(settings, now())}.`;
+        message = `${blockedOnly ? '🟠' : '🔴'} ${site.name}: ${down}\n${lines(siteResults)}\nSprawdzone dwa razy w odstępie ${settings.retryDelaySeconds} s. Godzina: ${clock(settings, now())}.`;
       } else if (now() - (state.lastAlertAt || 0) >= settings.reminderMinutes * 60000) {
-        message = `${blockedOnly ? '🟠' : '🔴'} ${site.name}: nadal ${blockedOnly ? 'zablokowany monitor' : w.still}, od ${clock(settings, state.since)} (${minutes(now() - state.since)})\n${lines(siteResults)}`;
+        message = `${blockedOnly ? '🟠' : '🔴'} ${site.name}: nadal ${still}, od ${clock(settings, state.since)} (${minutes(now() - state.since)})\n${lines(siteResults)}`;
       }
     } else if (state.down) {
-      message = `🟢 ${site.name}: ${w.up}. Przerwa trwała ok. ${minutes(now() - state.since)} (od ${clock(settings, state.since)}).`;
+      message = `🟢 ${site.name}: ${state.lookOnly ? LOOK_WORDING.up : w.up}. Przerwa trwała ok. ${minutes(now() - state.since)} (od ${clock(settings, state.since)}).`;
       state.down = false;
       delete state.since;
       delete state.lastAlertAt;
+      delete state.lookOnly;
     }
 
     let delivery = { sent: true };
@@ -338,11 +376,13 @@ export async function runMonitor({ settings: rawSettings = {}, sites, env = {}, 
     writeState(stateFile, delivery.sent || state.down ? state : before);
     if (!delivery.sent) undelivered = true;
 
-    const summary = `${site.name}: ${siteResults.map((r) => (r.ok ? `${r.label} OK ${(r.ms / 1000).toFixed(1)} s` : `${r.label} BŁĄD [${r.step}] ${r.reason}`)).join(' | ')}`;
+    const summary = `${site.name}: ${siteResults.map((r) => (r.ok ? `${r.label} OK ${(r.ms / 1000).toFixed(1)} s${r.fewestRules === null ? '' : `, najmniej reguł CSS na stronie: ${r.fewestRules}`}` : `${r.label} BŁĄD [${r.step}] ${r.reason}`)).join(' | ')}`;
     summaries.push(summary);
     const scriptErrors = siteResults.reduce((n, r) => n + (r.pageErrors?.length || 0), 0);
     const shots = failed.map((f) => f.screenshot).filter(Boolean);
-    reports.push(`${summary}${scriptErrors ? ` | błędy skryptów na stronach: ${scriptErrors}` : ''}${shots.length ? ` | zrzut ekranu: ${shots.join(', ')}` : ''}${message && !dryRun ? ` | Telegram: ${delivery.sent ? 'wysłano' : `NIE WYSŁANO – ${delivery.why}`}` : ''}`);
+    // Stylesheets the pages take from hosts outside allowHosts are blocked, so nobody checks them.
+    const foreign = [...new Set(siteResults.flatMap((r) => r.foreignStyleHosts || []))];
+    reports.push(`${summary}${scriptErrors ? ` | błędy skryptów na stronach: ${scriptErrors}` : ''}${foreign.length ? ` | arkusze stylów z innych adresów, niesprawdzane: ${foreign.join(', ')}` : ''}${shots.length ? ` | zrzut ekranu: ${shots.join(', ')}` : ''}${message && !dryRun ? ` | Telegram: ${delivery.sent ? 'wysłano' : `NIE WYSŁANO – ${delivery.why}`}` : ''}`);
   }
 
   const anyFailed = allFailed.length > 0;

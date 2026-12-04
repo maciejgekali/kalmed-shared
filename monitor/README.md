@@ -4,7 +4,7 @@ Sprawdza z zewnątrz, w **prawdziwej przeglądarce**, czy strony działają tak,
 
 Powstał po awarii sklepu z 03.12.2026: strona główna otwierała się poprawnie, a błąd krytyczny pojawiał się na stronie produktu i w koszyku, więc zwykły monitor „czy strona odpowiada” by go nie zauważył.
 
-**Stan na 04.12.2026:** wersja 2 (przeglądarka, wiele stron) jest napisana i sprawdzona na kopii lokalnej sklepu, łącznie z odtworzoną awarią z 03.12. **Monitor nie jest jeszcze nigdzie zainstalowany.** Skonfigurowana jest jedna strona: sklep `apteka.kalmed.co.uk`. Strona `kalmed.co.uk` czeka na decyzję właściciela, co ma być na niej sprawdzane. Plan etapów i otwarte sprawy: plik przekazania projektu sklepu (`AGENT_HANDOVER.md`, sekcje 0 i 7).
+**Stan na 04.12.2026:** wersja 2 (przeglądarka, wiele stron, wykrywanie zepsutego stylu) jest napisana i sprawdzona na kopii lokalnej sklepu, łącznie z odtworzoną awarią z 03.12. **Monitor nie jest jeszcze nigdzie zainstalowany.** Skonfigurowana jest jedna strona: sklep `apteka.kalmed.co.uk`. Plik strony `kalmed.co.uk` dopisze sesja tamtego projektu (decyzja właściciela z 04.12: strona główna i wykrywanie zepsutego stylu). Plan etapów i otwarte sprawy: plik przekazania projektu sklepu (`AGENT_HANDOVER.md`, sekcje 0 i 7).
 
 ## Jak działa
 
@@ -30,6 +30,22 @@ Do tego: błąd serwera (HTTP 500 i wyżej) w dowolnym zapytaniu strony w czasie
 
 Produkt testowy: lista kilku identyfikatorów na język. Gdy pierwszy zniknie ze sklepu albo skończy się na stanie, monitor bierze następny.
 
+## Zepsuty styl
+
+Strona może odpowiadać poprawnie i mieć wszystkie elementy, a mimo to wyglądać jak goły tekst, bo nie wczytał się jej styl. Typowa przyczyna w WordPressie: wtyczka przyspieszająca skleja arkusze stylów w jeden plik w pamięci podręcznej, plik znika, a zapamiętana strona dalej na niego wskazuje. Monitor sprawdza to na **każdej stronie, którą otwiera**, w każdym rodzaju sprawdzenia.
+
+Zawsze, bez żadnych ustawień:
+
+- arkusz stylów monitorowanej strony, na który serwer odpowiedział błędem (HTTP 400 i wyżej) albo który nie doszedł;
+- arkusz podpięty w stronie, którego przeglądarka nie zastosowała (na przykład serwer oddał zamiast niego stronę HTML);
+- strona, która nie ma żadnych stylów (motyw nie wypisał nagłówka).
+
+Dodatkowo, gdy plik strony ma blok `style` (opis niżej): za mało reguł CSS oraz element, który wygląda inaczej, niż powinien.
+
+Gdy jedynym problemem jest wygląd, wiadomość brzmi „strona wyświetla się bez stylu albo ze zepsutym stylem”, a nie „ścieżka zakupu nie działa”. Zrzut ekranu pokazuje, co zobaczyłby klient.
+
+Czego to **nie** wykrywa: zmian wyglądu, których nie opisuje żadna reguła (inny kolor, przesunięty baner), brakujących obrazków, stylów wczytywanych z innych adresów niż monitorowana strona i jej `allowHosts` (są blokowane; dziennik wymienia takie adresy jako „arkusze stylów z innych adresów, niesprawdzane”).
+
 ## Ślad na stronie
 
 Każde przejście zostawia w sklepie jedną sesję gościa z koszykiem na język (WooCommerce usuwa je sam po 48 godzinach). Przy uruchamianiu co 10 minut to około 290 sesji na dobę. Stanu magazynu monitor nie zmienia.
@@ -42,6 +58,8 @@ Każde przejście zostawia w sklepie jedną sesję gościa z koszykiem na język
 | `scenarios/woocommerce-purchase.mjs` | ścieżka zakupu w sklepie WooCommerce |
 | `scenarios/pages.mjs` | sprawdzenie stron witryny bez sklepu (otwiera strony, szuka wymaganych elementów, niczego nie klika) |
 | `lib/common.mjs` | rozpoznawanie strony błędu i zapory |
+| `lib/style.mjs` | wykrywanie strony bez stylu albo ze zepsutym stylem |
+| `tools/style-report.mjs` | pomocnik do pisania reguł stylu: pokazuje arkusze, liczbę reguł CSS i wygląd wskazanych elementów |
 | `config/production/` | ustawienia dla produkcji: `settings.json` i jeden plik na stronę w `sites/` |
 | `config/local/` | to samo dla kopii lokalnej sklepu (`http://localhost:8080`) |
 | `tests/monitor.test.mjs` | testy w prawdziwej przeglądarce z atrapą sklepu, Telegrama i healthchecks.io |
@@ -82,6 +100,34 @@ Witryna bez sklepu:
 - `expect`: selektory CSS elementów, które muszą być na stronie.
 - Nowy rodzaj sprawdzenia (np. formularz rezerwacji) to nowy plik w `scenarios/` i jeden wpis w `SCENARIOS` na początku `monitor.mjs`.
 
+### Reguły stylu (blok `style`)
+
+Nieobowiązkowy blok w pliku strony; działa w każdym rodzaju sprawdzenia i dotyczy każdej otwieranej strony. W sprawdzeniu `pages` pojedyncza strona może mieć własny blok `style` – jego reguły dochodzą do reguł całej witryny.
+
+```json
+"style": {
+  "minRules": 1000,
+  "checks": [
+    { "selector": "#main-container", "property": "display", "equals": "flex" },
+    { "selector": "#header .ct-container", "property": "max-width", "not": "none" }
+  ],
+  "ignore": ["/wp-content/plugins/jakas-wtyczka/brakujacy.css"]
+}
+```
+
+- `minRules`: ile reguł CSS strona musi mieć co najmniej. Ustaw na około połowę najmniejszej liczby z dziennika („najmniej reguł CSS na stronie”), żeby zwykłe zmiany nie budziły alarmu.
+- `checks`: element (`selector`) i właściwość CSS (`property`), której wartość obliczoną przez przeglądarkę porównujemy: `equals` (równa; może być lista dopuszczalnych wartości), `not` (różna), `contains` (zawiera fragment), `min` / `max` (liczba, np. szerokość w pikselach). Element musi być na każdej stronie, której reguła dotyczy – jego brak też jest zgłaszany.
+- `ignore`: fragmenty adresów arkuszy, których brak jest znany i nieszkodliwy.
+- `"enabled": false` wyłącza sprawdzanie stylu (dla całej witryny albo jednej strony).
+
+Dobra reguła opisuje coś, co daje dopiero styl motywu, a czego właściciel nie zmienia w ustawieniach wyglądu: układ (`display: flex`), ograniczenie szerokości (`max-width` różne od `none`). Zła reguła to konkretny kolor albo szerokość w pikselach: zmiana wyglądu zrobiona celowo podniosłaby alarm.
+
+Wartości do reguł pokazuje pomocnik (tylko czyta strony, niczego nie klika):
+
+```text
+node tools/style-report.mjs https://adres/ https://adres/kontakt/ --probe "#main-container|display" --probe "header|position"
+```
+
 Sekrety nie leżą w repozytorium. Program czyta je ze zmiennych środowiskowych:
 
 | Zmienna | Znaczenie |
@@ -111,8 +157,10 @@ npm test
 
 ## Co sprawdzono 04.12.2026
 
-- 17 testów automatycznych przechodzi: sklep zdrowy; błąd krytyczny w mini-koszyku (alarm, cisza, przypomnienie, powrót); błąd serwera po kliknięciu „Dodaj do koszyka”; przycisk, który nie reaguje, choć strony odpowiadają 200; skrypty zamówienia, które się nie uruchomiły; błąd przy przeliczaniu zamówienia; zapora; produkt testowy niedostępny; dwie strony naraz z osobnym stanem; nagłówek dla zapory; Telegram odmawia; maszyna bez internetu; strona nieosiągalna; przeglądarka się nie uruchamia; błędny plik ustawień. Zapytanie do obcego adresu ani razu nie wyszło.
-- Kopia lokalna sklepu: oba języki przechodzą, po ok. 11 s na język.
+- 26 testów automatycznych przechodzi (17 poniżej i 9 dotyczących stylu): sklep zdrowy; błąd krytyczny w mini-koszyku (alarm, cisza, przypomnienie, powrót); błąd serwera po kliknięciu „Dodaj do koszyka”; przycisk, który nie reaguje, choć strony odpowiadają 200; skrypty zamówienia, które się nie uruchomiły; błąd przy przeliczaniu zamówienia; zapora; produkt testowy niedostępny; dwie strony naraz z osobnym stanem; nagłówek dla zapory; Telegram odmawia; maszyna bez internetu; strona nieosiągalna; przeglądarka się nie uruchamia; błędny plik ustawień. Zapytanie do obcego adresu ani razu nie wyszło.
+- Styl (9 testów): arkusz z odpowiedzią 404 (alarm, przypomnienie, powrót); strona HTML podana zamiast arkusza; strona bez żadnego arkusza; pusty arkusz; za mało reguł; element wyglądający inaczej; reguła dla elementu, którego nie ma; arkusz z listy `ignore`; błędny blok `style`.
+- Kopia lokalna sklepu: oba języki przechodzą, po ok. 10 s na język, razem ze sprawdzaniem stylu (najmniej 1995 reguł CSS na stronie przy progu 1000). Próba z celowo błędnym oczekiwaniem (kolor przycisku) dała alarm ze zrzutem ekranu.
+- Odczyt dwóch publicznych stron sklepu na produkcji pomocnikiem `style-report` (bez koszyka): styl jest tam sklejony przez WP-Optimize w pliki `wp-content/cache/wpo-minify/…`, liczba reguł taka sama jak lokalnie (2184 i 2049), obie reguły z pliku strony spełnione.
 - **Odtworzona awaria z 03.12** (kopia lokalna, WooCommerce Multilingual 5.9.2 przy WPML 5.2.0): w dzienniku sklepu ten sam błąd co na produkcji (`get_multi_currency() on null` w pasku darmowej dostawy Blocksy). Strona główna dalej zwracała 200, a monitor zgłosił awarię w obu językach na kroku „strona produktu”, ze zrzutem ekranu. Po przywróceniu wersji 5.7.0 wysłał wiadomość o powrocie do normy, a przy następnym przejściu milczał.
 - Zużycie zasobów (pomiar próbny 04.12, laptop z Windows, jedna strona w dwóch językach): przeglądarka do 378 MB pamięci, Node.js 121 MB, cztery procesy przeglądarki.
-- **Nie sprawdzono:** działania na Linuksie i na maszynie docelowej, zachowania Cloudflare i SiteGround wobec ruchu z tej maszyny, prawdziwej wysyłki na Telegram i do healthchecks.io, przejścia na produkcji sklepu, strony `kalmed.co.uk`.
+- **Nie sprawdzono:** zepsucia prawdziwych plików stylu na kopii lokalnej (wymagałoby uszkodzenia motywu; zrobione tylko na atrapie w testach), działania na Linuksie i na maszynie docelowej, zachowania Cloudflare i SiteGround wobec ruchu z tej maszyny, prawdziwej wysyłki na Telegram i do healthchecks.io, przejścia na produkcji sklepu, strony `kalmed.co.uk`.
