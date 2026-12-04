@@ -2,7 +2,7 @@
 
 Monitor działa na maszynie właściciela, na której pracuje projekt Trade-AI (bot handlujący prawdziwymi pieniędzmi). Jest tam drugim lokatorem: ma własnego użytkownika `kalmedmon` bez uprawnień administratora i twarde limity. **Boty mają pierwszeństwo.** Ten plik opisuje warunki uzgodnione z sesją Trade-AI, instalację i codzienną obsługę.
 
-**Stan na 04.12.2026 (ok. 23:40 UTC):** maszyna jest przygotowana przez sesję Trade-AI. W katalogu `kalmedmon` są zainstalowane Node.js 24.23.0, kod monitora i przeglądarka (kroki 1–4 poniżej). Przejścia próbne na produkcyjnym sklepie (`--dry-run`, bez wysyłania czegokolwiek) przechodzą w obu językach, z włączoną piaskownicą; zapora nie zatrzymała monitora. **Zegar nie jest włączony i nie ma jeszcze sekretów** (kroki 5–6): czekają na bota Telegram i sprawdzenie w healthchecks.io.
+**Stan na 04.12.2026 (ok. 23:40 UTC):** maszyna jest przygotowana przez sesję Trade-AI. W katalogu `kalmedmon` są zainstalowane Node.js 24.23.0, kod monitora i przeglądarka (kroki 1–4 poniżej). Przejścia próbne na produkcyjnym sklepie (`--dry-run`, bez wysyłania czegokolwiek) przechodzą w obu językach, z włączoną piaskownicą; zapora nie zatrzymała monitora. **Zegar jest włączony od 04.12.2026, 23:54 UTC: monitor pilnuje sklepu co 10 minut.** Sekrety wpisane (bot `@KALMedHealthCheckBot`, sprawdzenie w healthchecks.io). Próby odbioru z prawdziwymi sekretami, 23:52–23:53 UTC: wymuszona awaria (niemożliwa reguła stylu w kopii pliku strony) → alarm wysłany na Telegram i sygnał życia „awaria”; powrót do normy → wiadomość „znów działa” i zwykły sygnał życia. Pierwsze przejście uruchomione przez zegar (23:55:00 UTC): poprawne, 23 s, sygnał życia wysłany. **Nie zrobiono trzeciej próby:** zatrzymany zegar → alarm z healthchecks.io (wymaga ok. 20 minut ciszy i potwierdzenia właściciela, że alarm przyszedł). Ustawień sprawdzenia w healthchecks.io (okres, zwłoka, kanał) agent nie widzi.
 
 ## Pomiar z 04.12.2026 (maszyna docelowa, sklep produkcyjny, dwa języki)
 
@@ -81,7 +81,7 @@ monitor/deploy/push-to-server.sh kalmedmon@178.32.38.238
 
 Skrypt wysyła tylko to, co jest zatwierdzone w Git (`HEAD`), podmienia cały katalog `~/kalmed-monitor/app`, nie rusza stanu ani sekretów i odmawia, gdy właśnie trwa przejście. Gdy zmienił się `package-lock.json`, wypisuje, że trzeba ponowić `npm ci` (i instalację przeglądarki, jeśli zmieniła się wersja Playwrighta).
 
-## Pierwsza instalacja (kroki 1–4 wykonane 04.12.2026; 5–6 czekają)
+## Pierwsza instalacja (wszystkie kroki wykonane 04.12.2026)
 
 Wszystko jako `kalmedmon`, poza minutami 58–02. W każdej sesji najpierw: `export TMPDIR=$HOME/tmp PATH=$HOME/node/bin:$PATH; mkdir -p $TMPDIR`.
 
@@ -153,6 +153,8 @@ ssh -t -i $HOME\.ssh\kalmed_monitor_vps kalmedmon@178.32.38.238 "nano ~/.config/
 ```
 
 Wklej każdą wartość zaraz po znaku `=` w jej wierszu. Zapis: `Ctrl+O`, `Enter`. Wyjście: `Ctrl+X`. Potem agent wysyła wiadomość próbną i robi próby odbioru (etap M4); zawartości pliku nie wypisuje.
+
+Doświadczenie z 04.12.2026: edytor przerwany bez zapisu zostawia wpisy w pliku `env.save` obok. Identyfikatora rozmowy nie trzeba szukać ręcznie: gdy token jest już w pliku, a właściciel napisał do bota, agent odczytuje identyfikator na maszynie zapytaniem `getUpdates` i wpisuje go sam (token nie opuszcza maszyny).
 
 ## Obsługa
 
