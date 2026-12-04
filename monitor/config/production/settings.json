@@ -1,0 +1,5 @@
+{
+  "stepTimeoutSeconds": 45,
+  "retryDelaySeconds": 60,
+  "reminderMinutes": 30
+}

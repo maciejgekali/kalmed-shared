@@ -1,0 +1,32 @@
+{
+  "name": "Apteka KAL-Med (kopia lokalna)",
+  "baseUrl": "http://localhost:8080",
+  "type": "woocommerce-purchase",
+  "allowHosts": [],
+  "scenarios": [
+    {
+      "label": "PL",
+      "locale": "pl-PL",
+      "prefix": "",
+      "productIds": [
+        304,
+        1094,
+        874
+      ],
+      "cartPath": "/koszyk/",
+      "checkoutPath": "/checkout/"
+    },
+    {
+      "label": "EN",
+      "locale": "en-GB",
+      "prefix": "/en",
+      "productIds": [
+        7146,
+        7224,
+        7583
+      ],
+      "cartPath": "/en/cart/",
+      "checkoutPath": "/en/checkout/"
+    }
+  ]
+}

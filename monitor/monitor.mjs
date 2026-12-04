@@ -1,194 +1,204 @@
 #!/usr/bin/env node
-// KAL-Med shop monitor: walks the purchase path as a guest (product -> add to cart -> mini-cart ->
-// cart -> checkout page), never places an order, and reports a broken path to Telegram.
-// Plain HTTP requests, no browser and no dependencies (Node.js 20+). See README.md.
+// KAL-Med site monitor: walks each configured site in a real browser (headless Chromium driven by
+// Playwright) the way an anonymous visitor would, and reports a broken path to Telegram.
+// One pass visits the sites one after another and exits. See README.md.
 
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { describeNavigationError, diagnose, shortUrl, StepFailure } from './lib/common.mjs';
+import * as pages from './scenarios/pages.mjs';
+import * as purchase from './scenarios/woocommerce-purchase.mjs';
 
-const DEFAULTS = {
-  name: 'Sklep',
-  userAgent: 'KalmedMonitor/1.0 (purchase-path self-check)',
-  requestTimeoutSeconds: 30,
+// A new kind of check = a new module here. A new site = a new file in <config-dir>/sites/.
+const SCENARIOS = { 'woocommerce-purchase': purchase, pages };
+
+const DEFAULT_SETTINGS = {
+  stepTimeoutSeconds: 45,
   retryDelaySeconds: 60,
   reminderMinutes: 30,
   timeZone: 'Europe/Warsaw',
   telegramApiBase: 'https://api.telegram.org',
   controlUrl: 'https://www.gstatic.com/generate_204',
   heartbeatFailWhenDown: true,
-  cartMarkers: ['woocommerce-cart-form__cart-item', 'checkout-button'],
-  checkoutMarkers: ['woocommerce-process-checkout-nonce', 'id="place_order"'],
+  keepFailureScreenshots: 20,
+  userAgentSuffix: 'KalmedMonitor/2.0',
 };
 
-// Exact phrases only: a loose match such as "krytyczn" also hits ordinary product descriptions.
-const FATAL_RE = /There has been a critical error on this website|W witrynie wystąpił błąd krytyczny|class="wp-die-message"|<b>Fatal error<\/b>/i;
-const REDIRECTS = new Set([301, 302, 303, 307, 308]);
-
-export function loadConfig(file) {
-  const cfg = { ...DEFAULTS, ...JSON.parse(readFileSync(file, 'utf8')) };
-  if (!/^https?:\/\/[^/]+$/.test(cfg.baseUrl || '')) throw new Error('config: baseUrl must look like https://host (no trailing slash)');
-  if (!Array.isArray(cfg.scenarios) || cfg.scenarios.length === 0) throw new Error('config: scenarios is empty');
-  for (const sc of cfg.scenarios) {
-    if (!sc.label || !Array.isArray(sc.productIds) || sc.productIds.length === 0 || !sc.cartPath || !sc.checkoutPath) {
-      throw new Error('config: every scenario needs label, productIds, cartPath, checkoutPath');
-    }
-    sc.prefix = sc.prefix || '';
+export function normalizeSite(id, raw) {
+  const site = { allowHosts: [], ...raw, id };
+  site.name = site.name || id;
+  if (!/^https?:\/\/[^/]+$/.test(site.baseUrl || '')) throw new Error(`site ${id}: baseUrl must look like https://host (no trailing slash)`);
+  const mod = SCENARIOS[site.type];
+  if (!mod) throw new Error(`site ${id}: unknown type "${site.type}" (known: ${Object.keys(SCENARIOS).join(', ')})`);
+  if (!Array.isArray(site.scenarios) || site.scenarios.length === 0) throw new Error(`site ${id}: scenarios is empty`);
+  for (const sc of site.scenarios) {
+    if (!sc.label) throw new Error(`site ${id}: every scenario needs a label`);
+    try { mod.validate(sc); } catch (err) { throw new Error(`site ${id}, ${sc.label}: ${err.message}`); }
   }
-  return cfg;
+  return site;
 }
 
-// One guest visit: its own cookie jar, redirects followed by hand so cookies set on the way are kept.
-class Session {
-  constructor(cfg, secretHeader) {
-    this.cfg = cfg;
-    this.secretHeader = secretHeader;
-    this.origin = new URL(cfg.baseUrl).origin;
-    this.cookies = new Map();
-  }
-
-  store(setCookies) {
-    for (const line of setCookies) {
-      const [pair, ...attrs] = line.split(';');
-      const eq = pair.indexOf('=');
-      if (eq < 1) continue;
-      const name = pair.slice(0, eq).trim();
-      const value = pair.slice(eq + 1).trim();
-      const expired = attrs.some((a) => {
-        const [k, v = ''] = a.trim().split('=');
-        if (/^max-age$/i.test(k)) return Number(v) <= 0;
-        if (/^expires$/i.test(k)) return Date.parse(v) < Date.now();
-        return false;
-      });
-      if (expired || value === '' || value === 'deleted') this.cookies.delete(name);
-      else this.cookies.set(name, value);
-    }
-  }
-
-  async request(method, url, body) {
-    let current = url;
-    let m = method;
-    let b = body;
-    for (let hop = 0; hop <= 5; hop++) {
-      const headers = {
-        'user-agent': this.cfg.userAgent,
-        accept: 'text/html,application/json;q=0.9,*/*;q=0.8',
-      };
-      if (this.cookies.size) headers.cookie = [...this.cookies].map(([k, v]) => `${k}=${v}`).join('; ');
-      if (this.secretHeader) headers['x-kalmed-monitor'] = this.secretHeader;
-      if (b !== undefined) headers['content-type'] = 'application/x-www-form-urlencoded';
-      const res = await fetch(current, {
-        method: m,
-        headers,
-        body: b,
-        redirect: 'manual',
-        signal: AbortSignal.timeout(this.cfg.requestTimeoutSeconds * 1000),
-      });
-      this.store(res.headers.getSetCookie());
-      const location = res.headers.get('location');
-      if (REDIRECTS.has(res.status) && location) {
-        const next = new URL(location, current);
-        await res.arrayBuffer().catch(() => {});
-        if (next.origin !== this.origin) return { status: res.status, url: current, text: '', headers: res.headers, offsite: next.origin };
-        if (res.status !== 307 && res.status !== 308) { m = 'GET'; b = undefined; }
-        current = next.href;
-        continue;
-      }
-      return { status: res.status, url: current, text: await res.text(), headers: res.headers };
-    }
-    throw new Error('za dużo przekierowań');
-  }
+// <dir>/settings.json (optional) and <dir>/sites/*.json, one file per monitored site.
+export function loadConfigDir(dir) {
+  const settingsFile = join(dir, 'settings.json');
+  const settings = { ...DEFAULT_SETTINGS, ...(existsSync(settingsFile) ? JSON.parse(readFileSync(settingsFile, 'utf8')) : {}) };
+  const sitesDir = join(dir, 'sites');
+  const files = existsSync(sitesDir) ? readdirSync(sitesDir).filter((f) => f.endsWith('.json')).sort() : [];
+  if (files.length === 0) throw new Error(`no site files in ${sitesDir}`);
+  const sites = files.map((f) => normalizeSite(f.replace(/\.json$/, ''), JSON.parse(readFileSync(join(sitesDir, f), 'utf8'))));
+  return { settings, sites };
 }
 
-// null when the response is a normal page; otherwise what is wrong and whose problem it is:
-// 'shop' = the shop is broken, 'blocked' = a firewall stopped the monitor, so it sees nothing.
-function diagnose(res) {
-  const h = res.headers;
-  if (h.get('cf-mitigated') || h.get('sg-captcha') || /<title>Just a moment/i.test(res.text) || /\.well-known\/sgcaptcha/i.test(res.text)) {
-    return { kind: 'blocked', reason: `zapora (Cloudflare albo SiteGround) pokazała monitorowi test „czy jesteś człowiekiem” (HTTP ${res.status})` };
-  }
-  if (res.status === 429) return { kind: 'blocked', reason: 'serwer odrzucił monitor: za dużo zapytań (HTTP 429)' };
-  if (FATAL_RE.test(res.text)) return { kind: 'shop', reason: `strona błędu krytycznego WordPressa (HTTP ${res.status})` };
-  if (res.status >= 500) return { kind: 'shop', reason: `błąd serwera (HTTP ${res.status})` };
-  if (res.offsite) return { kind: 'shop', reason: `przekierowanie poza sklep (${res.offsite})` };
-  return null;
+async function defaultLaunch({ headed = false } = {}) {
+  const { chromium } = await import('playwright');
+  return chromium.launch({ headless: !headed });
 }
 
-function describeNetworkError(err, cfg) {
-  if (err?.name === 'TimeoutError' || err?.name === 'AbortError') return `brak odpowiedzi w ${cfg.requestTimeoutSeconds} s`;
-  const code = err?.cause?.code || err?.code;
-  return `błąd połączenia${code ? ` (${code})` : ''}`;
+function pruneScreenshots(dir, keep) {
+  try {
+    const files = readdirSync(dir).filter((f) => f.endsWith('.png')).sort();
+    for (const f of files.slice(0, Math.max(0, files.length - keep))) rmSync(join(dir, f), { force: true });
+  } catch { /* the folder may not exist yet */ }
 }
 
-async function runScenario(cfg, sc, secretHeader) {
+// One visit of one scenario: a fresh browser context (own cookies), closed afterwards.
+async function runScenario({ browser, userAgent, settings, site, sc, secretHeader, artifactsDir }) {
   const started = Date.now();
-  const s = new Session(cfg, secretHeader);
-  const base = cfg.baseUrl + sc.prefix;
-  let step = 'strona produktu';
-  const fail = (d) => ({ label: sc.label, ok: false, step, kind: d.kind, reason: d.reason, ms: Date.now() - started });
+  const mod = SCENARIOS[site.type];
+  const stepTimeoutMs = settings.stepTimeoutSeconds * 1000;
+  const siteHost = new URL(site.baseUrl).host;
+  const allowed = new Set([siteHost, ...site.allowHosts]);
+  let step = 'start przeglądarki';
+  let context = null;
+  let page = null;
+  const background = [];
+  const pageErrors = [];
+
   try {
-    // 1. Product page and the "add to cart" form post. Several candidate products, so that one
-    //    product going out of stock or being removed does not look like an outage.
-    let added = false;
-    let soft = 'brak produktów testowych w konfiguracji';
-    for (const id of sc.productIds) {
-      step = 'strona produktu';
-      const page = await s.request('GET', `${base}/?p=${id}`);
-      let d = diagnose(page);
-      if (d) return fail(d);
-      if (page.status !== 200) { soft = `produkt ${id}: strona zwraca HTTP ${page.status}`; continue; }
-      step = 'dodanie do koszyka';
-      const add = await s.request('POST', page.url, `add-to-cart=${id}&quantity=1`);
-      d = diagnose(add);
-      if (d) return fail(d);
-      if (add.status === 200 && s.cookies.has('woocommerce_items_in_cart')) { added = true; break; }
-      soft = `produkt ${id}: sklep nie dodał go do koszyka (HTTP ${add.status}; możliwy brak na stanie)`;
-    }
-    if (!added) { step = 'dodanie do koszyka'; return fail({ kind: 'shop', reason: `żaden produkt testowy nie trafił do koszyka; ostatni – ${soft}` }); }
+    context = await browser.newContext({
+      userAgent,
+      locale: sc.locale,
+      viewport: { width: 1366, height: 900 },
+      serviceWorkers: 'block',
+    });
+    context.setDefaultTimeout(stepTimeoutMs);
+    context.setDefaultNavigationTimeout(stepTimeoutMs);
+    // Only the monitored site itself is loaded: no analytics, ads, fonts or embeds from other hosts.
+    // That keeps the monitor out of the site's statistics and third-party scripts off the machine.
+    await context.route('**/*', (route) => {
+      const req = route.request();
+      let u;
+      try { u = new URL(req.url()); } catch { return route.abort(); }
+      if (u.protocol === 'data:' || u.protocol === 'blob:') return route.continue();
+      if (!allowed.has(u.host)) return route.abort('blockedbyclient');
+      if (secretHeader && u.host === siteHost) return route.continue({ headers: { ...req.headers(), 'x-kalmed-monitor': secretHeader } });
+      return route.continue();
+    });
+    page = await context.newPage();
+    page.on('pageerror', (err) => pageErrors.push(String(err?.message || err).slice(0, 200)));
+    page.on('response', (r) => {
+      try {
+        if (r.status() < 500 || new URL(r.url()).host !== siteHost) return;
+        if (['document', 'xhr', 'fetch'].includes(r.request().resourceType())) background.push({ url: r.url(), status: r.status() });
+      } catch { /* a response of a closed page */ }
+    });
 
-    // 2. Mini-cart: the same background request the shop's own script sends after every page load.
-    step = 'mini-koszyk';
-    const frag = await s.request('POST', `${base}/?wc-ajax=get_refreshed_fragments`, '');
-    let d = diagnose(frag);
-    if (d) return fail(d);
-    let fragments = null;
-    try { fragments = JSON.parse(frag.text).fragments; } catch { /* handled below */ }
-    if (frag.status !== 200 || !fragments) return fail({ kind: 'shop', reason: `odpowiedź nie jest poprawnym mini-koszykiem (HTTP ${frag.status})` });
-    if (!JSON.stringify(fragments).includes('mini_cart_item')) return fail({ kind: 'shop', reason: 'mini-koszyk jest pusty, choć produkt został dodany' });
+    const h = {
+      stepTimeoutMs,
+      step(name) { step = name; },
+      // Opens a page and refuses anything that is not a normal page of this site.
+      async open(url) {
+        let res;
+        try { res = await page.goto(url, { waitUntil: 'domcontentloaded' }); }
+        catch (err) { throw new StepFailure('network', describeNavigationError(err, settings.stepTimeoutSeconds)); }
+        if (!res) throw new StepFailure('network', 'przeglądarka nie dostała odpowiedzi');
+        await page.waitForLoadState('load', { timeout: Math.min(stepTimeoutMs, 15000) }).catch(() => {});
+        const text = await page.content().catch(() => '');
+        const d = diagnose({ status: res.status(), headers: res.headers(), text });
+        if (d) throw new StepFailure(d.kind, d.reason);
+        const landed = new URL(page.url()).host;
+        if (landed !== siteHost) throw new StepFailure('site', `przekierowanie poza stronę (${landed})`);
+        return res;
+      },
+      // A background request with the browser's cookies, as the site's own scripts send it.
+      async post(url) {
+        try {
+          const r = await context.request.post(url, {
+            headers: secretHeader ? { 'x-kalmed-monitor': secretHeader } : {},
+            timeout: stepTimeoutMs,
+            failOnStatusCode: false,
+          });
+          return { status: r.status(), headers: r.headers(), text: await r.text() };
+        } catch (err) {
+          throw new StepFailure('network', describeNavigationError(err, settings.stepTimeoutSeconds));
+        }
+      },
+      async missing(selectors) {
+        const out = [];
+        for (const sel of selectors) {
+          const found = await page.locator(sel).first().waitFor({ state: 'attached', timeout: Math.min(stepTimeoutMs, 10000) }).then(() => true, () => false);
+          if (!found) out.push(sel);
+        }
+        return out;
+      },
+      async until(fn, ms) {
+        const end = Date.now() + ms;
+        while (Date.now() < end) {
+          if (await fn()) return true;
+          await sleep(250);
+        }
+        return false;
+      },
+      hasBackgroundProblem: () => background.length > 0,
+      // A server error on any page or background request of the site during this visit.
+      checkBackground() {
+        if (background.length) throw new StepFailure('site', `zapytanie ${shortUrl(background[0].url)} zwróciło błąd serwera (HTTP ${background[0].status})`);
+      },
+    };
 
-    // 3. Cart page.
-    step = 'koszyk';
-    const cart = await s.request('GET', cfg.baseUrl + sc.cartPath);
-    d = diagnose(cart);
-    if (d) return fail(d);
-    const cartMissing = cfg.cartMarkers.filter((m) => !cart.text.includes(m));
-    if (cart.status !== 200 || cartMissing.length) return fail({ kind: 'shop', reason: `strona koszyka niekompletna (HTTP ${cart.status}${cartMissing.length ? `, brak: ${cartMissing.join(', ')}` : ''})` });
-
-    // 4. Checkout page: only opened, nothing is submitted.
-    step = 'strona zamówienia';
-    const checkout = await s.request('GET', cfg.baseUrl + sc.checkoutPath);
-    d = diagnose(checkout);
-    if (d) return fail(d);
-    const checkoutMissing = cfg.checkoutMarkers.filter((m) => !checkout.text.includes(m));
-    if (checkout.status !== 200 || checkoutMissing.length) return fail({ kind: 'shop', reason: `strona zamówienia niekompletna (HTTP ${checkout.status}${checkoutMissing.length ? `, brak: ${checkoutMissing.join(', ')}` : ''})` });
-
-    return { label: sc.label, ok: true, ms: Date.now() - started };
+    await mod.run({ page, context, site, sc, settings, h });
+    return { label: sc.label, ok: true, ms: Date.now() - started, pageErrors };
   } catch (err) {
-    return fail({ kind: 'network', reason: describeNetworkError(err, cfg) });
+    const failure = err instanceof StepFailure
+      ? err
+      : new StepFailure('site', err?.name === 'TimeoutError' ? `przeglądarka nie dokończyła kroku w ${settings.stepTimeoutSeconds} s` : `błąd przeglądarki: ${String(err?.message || err).split('\n')[0].slice(0, 160)}`);
+    let screenshot = null;
+    if (page && artifactsDir && failure.kind !== 'network') {
+      mkdirSync(artifactsDir, { recursive: true });
+      const file = join(artifactsDir, `${new Date().toISOString().replace(/[:.]/g, '-')}_${site.id}_${sc.label}.png`);
+      screenshot = await page.screenshot({ path: file, timeout: 10000 }).then(() => file, () => null);
+      pruneScreenshots(artifactsDir, settings.keepFailureScreenshots);
+    }
+    return { label: sc.label, ok: false, step, kind: failure.kind, reason: failure.reason, ms: Date.now() - started, pageErrors, screenshot };
+  } finally {
+    if (context) await context.close().catch(() => {});
   }
 }
 
-async function runAll(cfg, scenarios, secretHeader) {
-  const results = [];
-  for (const sc of scenarios) results.push(await runScenario(cfg, sc, secretHeader));
-  return results;
+// Runs the given [site, scenario] pairs in one browser, one after another.
+async function runBatch({ launch, settings, pairs, secretHeader, artifactsDir, headed }) {
+  const browser = await launch({ headed });
+  try {
+    const probe = await browser.newContext();
+    const ua = await (await probe.newPage()).evaluate(() => navigator.userAgent);
+    await probe.close();
+    const userAgent = `${ua} ${settings.userAgentSuffix}`.trim();
+    const out = [];
+    for (const [site, sc] of pairs) {
+      out.push({ siteId: site.id, ...(await runScenario({ browser, userAgent, settings, site, sc, secretHeader, artifactsDir })) });
+    }
+    return out;
+  } finally {
+    await browser.close().catch(() => {});
+  }
 }
 
-async function hasInternet(cfg) {
-  if (!cfg.controlUrl) return true;
+async function hasInternet(settings) {
+  if (!settings.controlUrl) return true;
   try {
-    const res = await fetch(cfg.controlUrl, { signal: AbortSignal.timeout(10000) });
+    const res = await fetch(settings.controlUrl, { signal: AbortSignal.timeout(10000) });
     await res.arrayBuffer().catch(() => {});
     return res.status < 500;
   } catch {
@@ -206,8 +216,8 @@ function writeState(file, state) {
   renameSync(`${file}.tmp`, file);
 }
 
-function clock(cfg, ms) {
-  return new Intl.DateTimeFormat('pl-PL', { timeZone: cfg.timeZone, day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }).format(new Date(ms));
+function clock(settings, ms) {
+  return new Intl.DateTimeFormat('pl-PL', { timeZone: settings.timeZone, day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }).format(new Date(ms));
 }
 
 function minutes(ms) {
@@ -219,12 +229,12 @@ function lines(results) {
   return results.map((r) => (r.ok ? `${r.label}: działa` : `${r.label}: krok „${r.step}” – ${r.reason}`)).join('\n');
 }
 
-async function sendTelegram(cfg, env, text) {
+async function sendTelegram(settings, env, text) {
   const token = env.KALMED_MONITOR_TELEGRAM_TOKEN;
   const chat = env.KALMED_MONITOR_TELEGRAM_CHAT_ID;
   if (!token || !chat) return { sent: false, why: 'brak tokenu albo identyfikatora rozmowy Telegram' };
   try {
-    const res = await fetch(`${cfg.telegramApiBase}/bot${token}/sendMessage`, {
+    const res = await fetch(`${settings.telegramApiBase}/bot${token}/sendMessage`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ chat_id: chat, text, disable_web_page_preview: true }),
@@ -250,85 +260,123 @@ async function ping(env, failed, body) {
   }
 }
 
-// One full pass. Returns the exit code: 0 = shop works, 1 = confirmed failure and the owner was told,
-// 2 = the monitor could not do its job (no internet, or the alert could not be delivered).
-export async function runMonitor({ cfg, env = {}, stateFile, dryRun = false, log = console.log }) {
+// One full pass over all sites. Returns the exit code: 0 = every site works, 1 = a confirmed failure
+// and the owner was told, 2 = the monitor could not do its job (no browser, no internet, or an alert
+// could not be delivered).
+export async function runMonitor({ settings: rawSettings = {}, sites, env = {}, stateDir, artifactsDir, dryRun = false, headed = false, log = console.log, launch = defaultLaunch }) {
+  const settings = { ...DEFAULT_SETTINGS, ...rawSettings };
   const now = () => Date.now();
   const stamp = () => new Date().toISOString().replace(/\.\d+Z$/, 'Z');
   const secretHeader = env.KALMED_MONITOR_HEADER_SECRET || '';
+  const flat = (rs) => rs.map((r) => `${sites.find((s) => s.id === r.siteId).name} ${r.label}: krok „${r.step}” – ${r.reason}`).join(' | ');
+  const batch = (pairs) => runBatch({ launch, settings, pairs, secretHeader, artifactsDir, headed });
 
-  let results = await runAll(cfg, cfg.scenarios, secretHeader);
-  let failed = results.filter((r) => !r.ok);
-  if (failed.length) {
-    log(`${stamp()} pierwsza próba nieudana: ${lines(failed).replace(/\n/g, ' | ')}; powtórka za ${cfg.retryDelaySeconds} s`);
-    await sleep(cfg.retryDelaySeconds * 1000);
-    const again = await runAll(cfg, cfg.scenarios.filter((sc) => failed.some((f) => f.label === sc.label)), secretHeader);
-    results = results.map((r) => again.find((a) => a.label === r.label) || r);
-    failed = results.filter((r) => !r.ok);
-  }
-
-  if (failed.length && failed.every((f) => f.kind === 'network') && !(await hasInternet(cfg))) {
-    // The machine itself is offline: say nothing about the shop and send no heartbeat,
-    // so that the dead-man's switch raises the alarm.
-    log(`${stamp()} MONITOR BEZ INTERNETU: ${lines(failed).replace(/\n/g, ' | ')}; sygnał życia wstrzymany`);
+  let results;
+  try {
+    results = await batch(sites.flatMap((site) => site.scenarios.map((sc) => [site, sc])));
+    let failed = results.filter((r) => !r.ok);
+    if (failed.length) {
+      log(`${stamp()} pierwsza próba nieudana: ${flat(failed)}; powtórka za ${settings.retryDelaySeconds} s`);
+      await sleep(settings.retryDelaySeconds * 1000);
+      const again = await batch(failed.map((f) => {
+        const site = sites.find((s) => s.id === f.siteId);
+        return [site, site.scenarios.find((sc) => sc.label === f.label)];
+      }));
+      results = results.map((r) => again.find((a) => a.siteId === r.siteId && a.label === r.label) || r);
+    }
+  } catch (err) {
+    // The browser itself did not start or died: the monitor is blind. The heartbeat carries the news.
+    const why = String(err?.message || err).split('\n')[0].slice(0, 200);
+    const beat = dryRun ? 'pominięty (tryb próbny)' : await ping(env, true, `monitor nie uruchomił przeglądarki: ${why}`);
+    log(`${stamp()} MONITOR NIE URUCHOMIŁ PRZEGLĄDARKI: ${why} | sygnał życia: ${beat}`);
     return 2;
   }
 
-  const state = readState(stateFile);
-  const before = { ...state };
-  let message = null;
-  if (failed.length) {
-    const blockedOnly = failed.every((f) => f.kind === 'blocked');
-    if (!state.down) {
-      state.down = true;
-      state.since = now();
-      message = `${blockedOnly ? '🟠' : '🔴'} ${cfg.name}: ${blockedOnly ? 'monitor został zablokowany i nie widzi sklepu' : 'ścieżka zakupu nie działa'}\n${lines(results)}\nSprawdzone dwa razy w odstępie ${cfg.retryDelaySeconds} s. Godzina: ${clock(cfg, now())}.`;
-    } else if (now() - (state.lastAlertAt || 0) >= cfg.reminderMinutes * 60000) {
-      message = `${blockedOnly ? '🟠' : '🔴'} ${cfg.name}: nadal ${blockedOnly ? 'zablokowany monitor' : 'awaria ścieżki zakupu'}, od ${clock(cfg, state.since)} (${minutes(now() - state.since)})\n${lines(results)}`;
+  const allFailed = results.filter((r) => !r.ok);
+  if (allFailed.length && allFailed.every((f) => f.kind === 'network') && !(await hasInternet(settings))) {
+    // The machine itself is offline: say nothing about the sites and send no heartbeat,
+    // so that the dead-man's switch raises the alarm.
+    log(`${stamp()} MONITOR BEZ INTERNETU: ${flat(allFailed)}; sygnał życia wstrzymany`);
+    return 2;
+  }
+
+  let undelivered = false;
+  const summaries = [];
+  const reports = [];
+  for (const site of sites) {
+    const w = SCENARIOS[site.type].wording;
+    const siteResults = results.filter((r) => r.siteId === site.id);
+    const failed = siteResults.filter((r) => !r.ok);
+    const stateFile = join(stateDir, `${site.id}.json`);
+    const state = readState(stateFile);
+    const before = { ...state };
+    let message = null;
+    if (failed.length) {
+      const blockedOnly = failed.every((f) => f.kind === 'blocked');
+      if (!state.down) {
+        state.down = true;
+        state.since = now();
+        message = `${blockedOnly ? '🟠' : '🔴'} ${site.name}: ${blockedOnly ? 'monitor został zablokowany i nie widzi strony' : w.down}\n${lines(siteResults)}\nSprawdzone dwa razy w odstępie ${settings.retryDelaySeconds} s. Godzina: ${clock(settings, now())}.`;
+      } else if (now() - (state.lastAlertAt || 0) >= settings.reminderMinutes * 60000) {
+        message = `${blockedOnly ? '🟠' : '🔴'} ${site.name}: nadal ${blockedOnly ? 'zablokowany monitor' : w.still}, od ${clock(settings, state.since)} (${minutes(now() - state.since)})\n${lines(siteResults)}`;
+      }
+    } else if (state.down) {
+      message = `🟢 ${site.name}: ${w.up}. Przerwa trwała ok. ${minutes(now() - state.since)} (od ${clock(settings, state.since)}).`;
+      state.down = false;
+      delete state.since;
+      delete state.lastAlertAt;
     }
-  } else if (state.down) {
-    message = `🟢 ${cfg.name}: ścieżka zakupu znów działa. Przerwa trwała ok. ${minutes(now() - state.since)} (od ${clock(cfg, state.since)}).`;
-    state.down = false;
-    delete state.since;
-    delete state.lastAlertAt;
+
+    let delivery = { sent: true };
+    if (message) {
+      if (dryRun) log(`${stamp()} WIADOMOŚĆ (tryb próbny, nie wysłano):\n${message}`);
+      else delivery = await sendTelegram(settings, env, message);
+      if (delivery.sent && state.down) state.lastAlertAt = now();
+    }
+    // An undelivered message is sent again on the next pass: a lost alarm goes out as a reminder
+    // (lastAlertAt stays empty), a lost "works again" message because the old state is kept.
+    writeState(stateFile, delivery.sent || state.down ? state : before);
+    if (!delivery.sent) undelivered = true;
+
+    const summary = `${site.name}: ${siteResults.map((r) => (r.ok ? `${r.label} OK ${(r.ms / 1000).toFixed(1)} s` : `${r.label} BŁĄD [${r.step}] ${r.reason}`)).join(' | ')}`;
+    summaries.push(summary);
+    const scriptErrors = siteResults.reduce((n, r) => n + (r.pageErrors?.length || 0), 0);
+    const shots = failed.map((f) => f.screenshot).filter(Boolean);
+    reports.push(`${summary}${scriptErrors ? ` | błędy skryptów na stronach: ${scriptErrors}` : ''}${shots.length ? ` | zrzut ekranu: ${shots.join(', ')}` : ''}${message && !dryRun ? ` | Telegram: ${delivery.sent ? 'wysłano' : `NIE WYSŁANO – ${delivery.why}`}` : ''}`);
   }
 
-  let delivery = { sent: true };
-  if (message) {
-    if (dryRun) log(`${stamp()} WIADOMOŚĆ (tryb próbny, nie wysłano):\n${message}`);
-    else delivery = await sendTelegram(cfg, env, message);
-    if (delivery.sent && state.down) state.lastAlertAt = now();
-  }
-  // An undelivered message is sent again on the next pass: a lost alarm goes out as a reminder
-  // (lastAlertAt stays empty), a lost "works again" message because the old state is kept.
-  writeState(stateFile, delivery.sent || state.down ? state : before);
-
-  const summary = results.map((r) => (r.ok ? `${r.label} OK ${(r.ms / 1000).toFixed(1)} s` : `${r.label} BŁĄD [${r.step}] ${r.reason}`)).join(' | ');
-  const beat = dryRun ? 'pominięty (tryb próbny)' : await ping(env, !delivery.sent || (failed.length > 0 && cfg.heartbeatFailWhenDown), summary);
-  log(`${stamp()} ${failed.length ? 'AWARIA' : 'OK'}: ${summary}${message && !dryRun ? ` | Telegram: ${delivery.sent ? 'wysłano' : `NIE WYSŁANO – ${delivery.why}`}` : ''} | sygnał życia: ${beat}`);
-  if (!delivery.sent) return 2;
-  return failed.length ? 1 : 0;
+  const anyFailed = allFailed.length > 0;
+  const beat = dryRun ? 'pominięty (tryb próbny)' : await ping(env, undelivered || (anyFailed && settings.heartbeatFailWhenDown), summaries.join('\n'));
+  log(`${stamp()} ${anyFailed ? 'AWARIA' : 'OK'}: ${reports.join(' || ')} | sygnał życia: ${beat}`);
+  if (undelivered) return 2;
+  return anyFailed ? 1 : 0;
 }
 
 function parseArgs(argv) {
-  const out = { dryRun: false };
+  const out = { dryRun: false, headed: false };
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--dry-run') out.dryRun = true;
-    else if (argv[i] === '--config') out.config = argv[++i];
-    else if (argv[i] === '--state') out.state = argv[++i];
+    else if (argv[i] === '--headed') out.headed = true;
+    else if (argv[i] === '--config-dir') out.configDir = argv[++i];
+    else if (argv[i] === '--state-dir') out.stateDir = argv[++i];
+    else if (argv[i] === '--only') out.only = argv[++i];
     else throw new Error(`nieznany argument: ${argv[i]}`);
   }
-  if (!out.config) throw new Error('użycie: node monitor.mjs --config <plik.json> [--state <plik.json>] [--dry-run]');
+  if (!out.configDir) throw new Error('użycie: node monitor.mjs --config-dir <katalog> [--only <strona>] [--state-dir <katalog>] [--dry-run] [--headed]');
   return out;
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
     const args = parseArgs(process.argv.slice(2));
-    const cfg = loadConfig(args.config);
-    const stateFile = resolve(args.state || `${dirname(resolve(args.config))}/var/state.json`);
-    if (!existsSync(dirname(stateFile))) mkdirSync(dirname(stateFile), { recursive: true });
-    process.exitCode = await runMonitor({ cfg, env: process.env, stateFile, dryRun: args.dryRun });
+    const configDir = resolve(args.configDir);
+    const { settings, sites } = loadConfigDir(configDir);
+    const chosen = args.only ? sites.filter((s) => s.id === args.only) : sites;
+    if (chosen.length === 0) throw new Error(`nie ma strony „${args.only}” w ${join(configDir, 'sites')}`);
+    const stateDir = resolve(args.stateDir || join(configDir, 'var'));
+    process.exitCode = await runMonitor({
+      settings, sites: chosen, env: process.env, stateDir, artifactsDir: join(stateDir, 'failures'), dryRun: args.dryRun, headed: args.headed,
+    });
   } catch (err) {
     console.error(`monitor: ${err.message}`);
     process.exitCode = 2;

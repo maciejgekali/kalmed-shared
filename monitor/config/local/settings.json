@@ -1,0 +1,6 @@
+{
+  "stepTimeoutSeconds": 180,
+  "retryDelaySeconds": 5,
+  "reminderMinutes": 30,
+  "controlUrl": null
+}
