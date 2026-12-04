@@ -53,13 +53,13 @@ Repozytorium założone 2026-12-01 w sesji 21 projektu kalmed.co.uk (wyjątek w�
 - Nieudana wiadomość nie idzie zapasową drogą przez `mail()` serwera: formularz pokazuje błąd.
 - Dane połączenia wpisywane w panelu (hasło zaszyfrowane w bazie), bo produkcyjnego `wp-config.php` agent nie zmienia.
 
-## Monitor ścieżki zakupu sklepu (2026-12-03)
+## Monitor stron (wersja 2 z 2026-12-04)
 
-- **Etap M0 zakończony 2026-12-03** przez sesję projektu apteki: `monitor/monitor.mjs` (Node.js 20+, bez pakietów, bez przeglądarki), ustawienia dla produkcji i kopii lokalnej, 9 testów automatycznych, przejście na kopii lokalnej sklepu łącznie z wstrzykniętym błędem krytycznym w mini-koszyku. Szczegóły i lista rzeczy niesprawdzonych: `monitor/README.md`.
-- **Nigdzie nie zainstalowany.** Właściciel zdecydował 2026-12-03, że ma działać na jego maszynie w OVHcloud, na której pracuje projekt `C:\Projects\Trade-AI`. Prośba do sesji tamtego projektu (osobny użytkownik, klucz, limit zasobów): `monitor/NOTE_FOR_TRADE_AI_SESSION.md`. Notatka przekazana do katalogu Trade-AI 2026-12-04 (`NOTE_FROM_APTEKA_SESSION_monitor-on-vps.md`).
-- **Zmiana założeń 2026-12-04 (decyzja właściciela):** prawdziwa przeglądarka (Playwright) zamiast samych zapytań HTTP; dwie strony – `apteka.kalmed.co.uk` i `kalmed.co.uk` – z możliwością dopisania kolejnych; kod zostaje tutaj, żeby inne projekty mogły go rozwijać. **Przebudowa programu jeszcze niezrobiona**; obecny `monitor.mjs` zostaje do tego czasu. Notatka dla Trade-AI została tego samego dnia napisana od nowa (audyt ryzyka dla botów, limity 1 GB / jeden rdzeń, biblioteki systemowe dla Chromium) i podmieniona w katalogu Trade-AI. Pomiar z 2026-12-04 na kopii lokalnej sklepu (jedna strona, dwa języki): 19,5 s, przeglądarka 378 MB, Node.js 121 MB. Do ustalenia z właścicielem: co monitor ma sprawdzać na `kalmed.co.uk`.
+- **Wersja 2 napisana 2026-12-04** przez sesję projektu apteki, po decyzji właściciela z tego dnia: prawdziwa przeglądarka (Playwright, Chromium bez okna) zamiast samych zapytań HTTP; wiele stron – jeden plik na stronę w `monitor/config/<środowisko>/sites/`; kod tutaj, żeby inne projekty mogły go rozwijać. Wersja 1 (bez przeglądarki, 2026-12-03) została zastąpiona; jest w historii Git (`9ca21ee`).
+- **Sprawdzone 2026-12-04:** 17 testów automatycznych w prawdziwej przeglądarce; kopia lokalna sklepu w obu językach; odtworzona awaria sklepu z 2026-12-03 (WooCommerce Multilingual 5.9.2 przy WPML 5.2.0) – monitor zgłosił ją na kroku „strona produktu” i potem powrót do normy. Szczegóły i lista rzeczy niesprawdzonych: `monitor/README.md`.
+- **Nigdzie nie zainstalowany.** Ma działać na maszynie właściciela w OVHcloud, na której pracuje projekt `C:\Projects\Trade-AI`. Instrukcja dla sesji tamtego projektu (audyt ryzyka dla botów, osobny użytkownik, limity 1 GB / jeden rdzeń, biblioteki systemowe dla Chromium): `monitor/NOTE_FOR_TRADE_AI_SESSION.md`; jej kopia leży od 2026-12-04 w katalogu Trade-AI jako `NOTE_FROM_APTEKA_SESSION_monitor-on-vps.md`. Odpowiedź tamtej sesji ma trafić do pliku `NOTE_FOR_APTEKA_SESSION_monitor-on-vps.md` w katalogu Trade-AI.
+- **Skonfigurowana jest jedna strona: sklep.** Dla `kalmed.co.uk` właściciel ma powiedzieć, co jest tam krytyczne; gotowy jest ogólny scenariusz `pages` (otwiera strony i szuka wymaganych elementów). Sesja projektu `kalmed.co.uk` może dopisać plik `monitor/config/production/sites/kalmed.json` i, jeśli trzeba, własny scenariusz w `monitor/scenarios/`.
 - Plan etapów M1–M5 i dziennik otwartych spraw prowadzi plik przekazania sklepu: `C:\Projects\apteka.kalmed.co.uk\AGENT_HANDOVER.md` (sekcja 0 i sekcja 7).
-- Wariant bez przeglądarki (propozycja agenta z 2026-12-03) właściciel odrzucił 2026-12-04: ma być prawdziwa przeglądarka.
 
 ## Co dalej
 

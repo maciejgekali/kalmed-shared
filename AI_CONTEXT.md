@@ -45,9 +45,12 @@ Wspólne wtyczki WordPress dla kalmed.co.uk (`C:\Projects\kalmed.co.uk`) i sklep
 3. Ekran wtyczki w panelu otwiera się bez ostrzeżeń PHP.
 4. Wpis w `CHANGELOG.md` i w `HANDOVER.md`.
 
-## 7. Monitor ścieżki zakupu (`monitor/`)
+## 7. Monitor stron (`monitor/`)
 
 - To nie jest wtyczka WordPress: nie trafia na serwer strony i nie dotyczą go punkty 3, 4 i 6. Opis i stan: `monitor/README.md`.
+- Jeden monitor dla wszystkich stron. Strona to plik w `monitor/config/production/sites/`, rodzaj sprawdzenia to plik w `monitor/scenarios/`. Sesja projektu danej strony dopisuje i poprawia swoje pliki; części wspólnej (`monitor.mjs`, `lib/`) nie zmienia pod jedną stronę.
 - Sekrety (token bota Telegram, adres sygnału życia) żyją tylko na maszynie, na której monitor działa, w zmiennych środowiskowych. Nie trafiają do repozytorium, plików ustawień ani dzienników.
-- Monitor nigdy nie składa zamówienia, nie loguje się i nie wysyła formularzy poza dodaniem produktu do koszyka.
-- Przed zmianą: `node --test monitor/tests/monitor.test.mjs` i przejście na kopii lokalnej sklepu (`--config monitor/config.apteka-local.json --dry-run`).
+- Monitor nigdy nie składa zamówienia, nie loguje się i nie wysyła formularzy poza dodaniem produktu do koszyka. Scenariusz, który miałby wysłać formularz (np. kontaktowy), wymaga wcześniejszej zgody właściciela.
+- Przeglądarka monitora ładuje tylko monitorowaną stronę; zapytań do obcych adresów nie odblokowujemy poza listą `allowHosts` danej strony.
+- Przed zmianą, w katalogu `monitor/`: `npm ci`, `npm run browser:install`, `npm test` oraz przejście na kopii lokalnej (`node monitor.mjs --config-dir config/local --dry-run`).
+- Wersja Playwrighta jest przypięta w `package.json`. Podniesienie jej zmienia przeglądarkę na maszynie, więc robi się je osobnym commitem i sprawdza testami.
