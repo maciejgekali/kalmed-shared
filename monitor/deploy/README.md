@@ -8,7 +8,7 @@ Monitor działa na maszynie właściciela, na której pracuje projekt Trade-AI (
 
 | Co | Wynik |
 |---|---|
-| Czas przejścia | 24 s (siedem przejść: 22–25 s; ok. 11 s na język) |
+| Czas przejścia | 24 s (siedem przejść: 23–25 s; ok. 11 s na język) |
 | Pamięć Node.js, szczyt | 157 MB |
 | Pamięć przeglądarki, szczyt | 156 MB (w tym 103 MB pamięci własnej procesów; reszta to pliki przeglądarki w pamięci podręcznej) |
 | Razem naraz, szczyt | 313 MB (limit dławienia 1024 MB, limit twardy 1500 MB) |
@@ -109,20 +109,50 @@ Wszystko jako `kalmedmon`, poza minutami 58–02. W każdej sesji najpierw: `exp
    ```
 
    Liczby, które `systemd-run` wypisze na końcu, dotyczą tylko Node.js (przeglądarka jest w osobnej grupie, patrz „Pomiar”). Wynik (czas, szczyt pamięci, czas procesora) trafia do właściciela przed włączeniem zegara. Gdy zapora sklepu odeśle monitor do testu „czy jesteś człowiekiem”, program zgłosi „monitor zablokowany”; wyjątek w Cloudflare albo SiteGround dodaje właściciel.
-5. **Sekrety** (wpisuje właściciel; plik `~/.config/kalmed-monitor/env`, tryb 600):
+5. **Sekrety** (wpisuje właściciel; plik `~/.config/kalmed-monitor/env`, tryb 600). Pusty plik z trzema nazwami już leży na maszynie (04.12.2026); wartość wpisuje się zaraz po znaku `=`, bez spacji i cudzysłowów:
 
    ```text
-   KALMED_MONITOR_TELEGRAM_TOKEN=...
-   KALMED_MONITOR_TELEGRAM_CHAT_ID=...
-   KALMED_MONITOR_HEARTBEAT_URL=...
+   KALMED_MONITOR_TELEGRAM_TOKEN=
+   KALMED_MONITOR_TELEGRAM_CHAT_ID=
+   KALMED_MONITOR_HEARTBEAT_URL=
    ```
 
-6. **Zegar:**
+   Skąd wziąć wartości i jak je wpisać: część „Kroki właściciela” niżej.
+6. **Zegar.** Pliki usługi i zegara są już skopiowane do `~/.config/systemd/user/` (04.12.2026), a usługa uruchomiona raz ręcznie przeszła poprawnie. Zostało włączenie zegara, po wpisaniu sekretów i próbach odbioru (etap M4):
 
    ```text
-   mkdir -p ~/.config/systemd/user && cp ~/kalmed-monitor/app/monitor/deploy/kalmed-monitor.{service,timer} ~/.config/systemd/user/
-   systemctl --user daemon-reload && systemctl --user enable --now kalmed-monitor.timer
+   systemctl --user enable --now kalmed-monitor.timer
    ```
+
+   Po zmianie plików w repozytorium: `cp ~/kalmed-monitor/app/monitor/deploy/kalmed-monitor.{service,timer} ~/.config/systemd/user/ && systemctl --user daemon-reload`.
+
+## Kroki właściciela: bot na Telegramie, healthchecks.io, plik sekretów
+
+Token bota i adres sygnału życia zna tylko właściciel i maszyna. Nie trafiają do repozytorium, do rozmowy z agentem ani do dzienników.
+
+**A. Bot na Telegramie** (alarmy przychodzą jako wiadomości od bota):
+
+1. W Telegramie otwórz rozmowę z `@BotFather` (oficjalny bot Telegrama do zakładania botów) i wyślij `/newbot`.
+2. Podaj nazwę, np. `KAL-Med Monitor`, i nazwę użytkownika kończącą się na `bot`. BotFather odpowie **tokenem** (długi ciąg z dwukropkiem). To jest pierwsza wartość.
+3. Otwórz rozmowę z nowym botem i naciśnij „Start” (bot może pisać tylko do osoby, która zaczęła z nim rozmowę).
+4. W przeglądarce otwórz adres `https://api.telegram.org/bot<TOKEN>/getUpdates` (w miejsce `<TOKEN>` wklej token). W odpowiedzi znajdź `"chat":{"id":` – liczba za nim to **identyfikator rozmowy**, druga wartość.
+
+**B. Sprawdzenie w healthchecks.io** (podnosi alarm, gdy monitor zamilknie albo sam zgłosi kłopot):
+
+1. Zaloguj się, wybierz „Add Check”, nazwij je np. `KAL-Med monitor stron`.
+2. Harmonogram prosty: okres (Period) 10 minut, zwłoka (Grace Time) 5 minut.
+3. Sprawdź, że do sprawdzenia jest przypięty kanał powiadomień, z którego korzystasz.
+4. Skopiuj adres sygnału („ping URL”, zaczyna się od `https://hc-ping.com/`). To trzecia wartość.
+
+Nazwy pól w healthchecks.io są podane z pamięci agenta i mogły się zmienić.
+
+**C. Wpisanie wartości na maszynie.** Polecenie otwiera na maszynie prosty edytor tekstu `nano` z plikiem sekretów (PowerShell na laptopie):
+
+```text
+ssh -t -i $HOME\.ssh\kalmed_monitor_vps kalmedmon@178.32.38.238 "nano ~/.config/kalmed-monitor/env"
+```
+
+Wklej każdą wartość zaraz po znaku `=` w jej wierszu. Zapis: `Ctrl+O`, `Enter`. Wyjście: `Ctrl+X`. Potem agent wysyła wiadomość próbną i robi próby odbioru (etap M4); zawartości pliku nie wypisuje.
 
 ## Obsługa
 
