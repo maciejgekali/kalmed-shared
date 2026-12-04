@@ -56,9 +56,10 @@ Repozytorium założone 2026-12-01 w sesji 21 projektu kalmed.co.uk (wyjątek w�
 ## Monitor ścieżki zakupu sklepu (2026-12-03)
 
 - **Etap M0 zakończony 2026-12-03** przez sesję projektu apteki: `monitor/monitor.mjs` (Node.js 20+, bez pakietów, bez przeglądarki), ustawienia dla produkcji i kopii lokalnej, 9 testów automatycznych, przejście na kopii lokalnej sklepu łącznie z wstrzykniętym błędem krytycznym w mini-koszyku. Szczegóły i lista rzeczy niesprawdzonych: `monitor/README.md`.
-- **Nigdzie nie zainstalowany.** Właściciel zdecydował 2026-12-03, że ma działać na jego maszynie w OVHcloud, na której pracuje projekt `C:\Projects\Trade-AI`. Prośba do sesji tamtego projektu (osobny użytkownik, klucz, limit zasobów): `monitor/NOTE_FOR_TRADE_AI_SESSION.md`. **Notatka leży tutaj i nie została tam przekazana** – czeka na polecenie właściciela.
+- **Nigdzie nie zainstalowany.** Właściciel zdecydował 2026-12-03, że ma działać na jego maszynie w OVHcloud, na której pracuje projekt `C:\Projects\Trade-AI`. Prośba do sesji tamtego projektu (osobny użytkownik, klucz, limit zasobów): `monitor/NOTE_FOR_TRADE_AI_SESSION.md`. Notatka przekazana do katalogu Trade-AI 2026-12-04 (`NOTE_FROM_APTEKA_SESSION_monitor-on-vps.md`).
+- **Zmiana założeń 2026-12-04 (decyzja właściciela):** prawdziwa przeglądarka (Playwright) zamiast samych zapytań HTTP; dwie strony – `apteka.kalmed.co.uk` i `kalmed.co.uk` – z możliwością dopisania kolejnych; kod zostaje tutaj, żeby inne projekty mogły go rozwijać. **Przebudowa programu jeszcze niezrobiona**; obecny `monitor.mjs` zostaje do tego czasu. Notatka dla Trade-AI została tego samego dnia napisana od nowa (audyt ryzyka dla botów, limity 1 GB / jeden rdzeń, biblioteki systemowe dla Chromium) i podmieniona w katalogu Trade-AI. Pomiar z 2026-12-04 na kopii lokalnej sklepu (jedna strona, dwa języki): 19,5 s, przeglądarka 378 MB, Node.js 121 MB. Do ustalenia z właścicielem: co monitor ma sprawdzać na `kalmed.co.uk`.
 - Plan etapów M1–M5 i dziennik otwartych spraw prowadzi plik przekazania sklepu: `C:\Projects\apteka.kalmed.co.uk\AGENT_HANDOVER.md` (sekcja 0 i sekcja 7).
-- Decyzja agenta do potwierdzenia przez właściciela: wariant bez przeglądarki zamiast planowanego Playwrighta, bo na tej samej maszynie działa bot handlujący prawdziwymi pieniędzmi.
+- Wariant bez przeglądarki (propozycja agenta z 2026-12-03) właściciel odrzucił 2026-12-04: ma być prawdziwa przeglądarka.
 
 ## Co dalej
 

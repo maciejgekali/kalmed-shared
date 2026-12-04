@@ -6,6 +6,8 @@ Powstał po awarii sklepu z 03.12.2026: strony otwierały się poprawnie, a bł�
 
 Stan: **etap M0 (skrypt i test lokalny) zakończony 03.12.2026. Monitor nie jest jeszcze nigdzie zainstalowany.** Plan etapów M1–M5: plik przekazania projektu sklepu (`AGENT_HANDOVER.md`, sekcja 7).
 
+**Zmiana założeń – decyzja właściciela z 04.12.2026 (jeszcze niezrobione):** monitor ma używać prawdziwej przeglądarki (Playwright, Chromium bez okna) i pilnować dwóch stron, `apteka.kalmed.co.uk` i `kalmed.co.uk`, z możliwością dopisania kolejnych. Opis poniżej dotyczy obecnego programu bez przeglądarki, który zostaje w repozytorium do czasu przebudowy. Wymagania wobec maszyny i pomiar zużycia zasobów przez przeglądarkę: `NOTE_FOR_TRADE_AI_SESSION.md`. Scenariusz dla `kalmed.co.uk` nie jest jeszcze ustalony.
+
 ## Jak działa
 
 - Jeden plik, `monitor.mjs`, Node.js 20 lub nowszy, bez dodatkowych pakietów i **bez przeglądarki**: wysyła te same zapytania HTTP, które wysyła przeglądarka klienta. Wykrywa błędy po stronie serwera (błąd krytyczny PHP, HTTP 500, pusta albo niekompletna strona). Nie wykrywa błędów, które istnieją tylko w skryptach przeglądarki (np. przycisk, który przestał reagować na kliknięcie).

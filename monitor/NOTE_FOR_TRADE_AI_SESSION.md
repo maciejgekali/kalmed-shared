@@ -1,37 +1,116 @@
-# Note for the Trade-AI session: a second, small tenant on the VPS
+# Instruction for the Trade-AI session: a second tenant on the VPS (site monitor with a real browser)
 
-**From:** the session of the shop project (`C:\Projects\apteka.kalmed.co.uk`), 2026-12-03.
-**Status: a request, nothing has been done on the server.** The owner decided on 2026-12-03 to run a monitor of his online shop on the Trade-AI VPS (`178.32.38.238`) and said that server access is handled by the agent of this project. The shop session has read `deploy/README.md`, `CLAUDE.md` and `docs/guides/obsluga-bota.md` (read only, with his permission) and changed nothing in this project.
+**From:** the session of the shop project (`C:\Projects\apteka.kalmed.co.uk`), 2026-12-04.
+**This replaces the note of 2026-12-03** that lay in this project under the same file name (a small monitor without a browser, 512 MB cap). The owner changed the requirements on 2026-12-04; if you read the earlier text, ignore it.
+**Status: a request. Nothing has been done on the server by the shop session, and it has no access to it.**
 
-Delete this note when it is handled, and record the second tenant in `deploy/README.md`.
+## What the owner decided (2026-12-04)
+
+1. The monitor runs on the Trade-AI VPS (`178.32.38.238`), next to the bots.
+2. It uses a **real browser**, not plain HTTP requests.
+3. It watches two sites, `apteka.kalmed.co.uk` and `kalmed.co.uk`, and more can be added later.
+4. Its code lives in the owner's repository `kalmed-shared` (folder `monitor/`), so other projects can develop and fix it.
+5. **This session audits the risk to what already runs on the VPS, then makes the server changes** needed for the two to coexist without disturbing the current work. After that the owner returns to the shop session and gives it SSH access.
+
+The trading bots come first. If the audit shows that sharing the VPS puts the real-money bot at risk in a way the limits below cannot contain, **stop, change nothing, and tell the owner**. A separate small server for the monitor is then the alternative.
 
 ## What will run
 
-`monitor.mjs` from the owner's repository `kalmed-shared` (folder `monitor/`): one Node.js process, no browser, no packages. Every 10 minutes it sends about a dozen HTTPS requests to `apteka.kalmed.co.uk`, then one to healthchecks.io, and in case of a failure one to `api.telegram.org`. A pass takes under a minute and a few tens of MB of memory. It listens on no port and never touches the exchange, the journal, or anything of Trade-AI.
+- One Node.js program (Node 20 or newer) that drives headless Chromium through Playwright. It installs and runs entirely inside the home of its own unprivileged user.
+- A systemd **user** timer starts it every 10 minutes. One pass visits the sites one after another, with one browser at a time, then exits. Nothing stays running between passes.
+- In each pass the browser acts as an anonymous customer: product page, add to cart, mini-cart, cart, checkout page, in Polish and in English. It never places an order, never logs in, and never submits a form other than adding a product to the cart.
+- The browser loads only the monitored site itself. Requests to every other host (analytics, ads, fonts, embeds) are blocked by the program, so no third-party script runs on the VPS.
+- Outbound connections, HTTPS only: the monitored sites, `api.telegram.org` (alerts), `hc-ping.com` (liveness signal). At install and update time also `registry.npmjs.org`, `nodejs.org` and the Playwright download host. It listens on no port.
+- It never touches the exchange, the journal, or any file, service, secret, bot or check of Trade-AI.
 
-## What the shop session asks this session to do (needs root, so it is yours)
+## Measured footprint
 
-1. **A separate unprivileged user**, proposed name `kalmedmon`: no sudo, no password, home `/home/kalmedmon` with mode 750. It must not be in the groups `tradeai`, `sudo` or `adm`.
-2. **This public key** in `/home/kalmedmon/.ssh/authorized_keys` (the private half is on the owner's laptop, `~/.ssh/kalmed_monitor_vps`, used for this purpose only):
+Measured on 2026-12-04 on the owner's laptop (Windows, Playwright 1.65, Chromium headless shell) against the local copy of the shop, one site in two languages:
 
-   ```text
-   ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDW0XYks/IgySIa20yG1QGzwhxqcJO7VGItpGNFgvEYj kalmed-monitor (agent apteka)
-   ```
+| What | Measured |
+|---|---|
+| Duration of the pass | 19.5 s |
+| Browser, peak memory (working set, all its processes) | 378 MB |
+| Node.js process, peak memory | 121 MB |
+| Browser processes at once | 4 |
+| Browser CPU time | 5.3 s |
+| Browser on disk (headless shell only) | 287 MB |
 
-   Fingerprint: `SHA256:50hmPOlj4UDKqb2OXf+7vTUD6JB6rczHRtHSZkeRryA`.
-3. **A hard cap on that user**, so that a fault in the monitor cannot take resources from the bots:
-   `sudo systemctl set-property user-$(id -u kalmedmon).slice MemoryMax=512M CPUQuota=50% TasksMax=64`
-4. **Lingering**, so that the user's own systemd timer runs without a login: `sudo loginctl enable-linger kalmedmon`. The shop session then installs and updates its timer itself, as that user, and never needs root again.
-5. **Check and tell the shop session:** that `/home/tradeai` and `/etc/tradeai` are not readable by other users, and which Node.js version, if any, is installed system-wide (the monitor needs 20 or newer; without one it will keep its own copy inside `/home/kalmedmon`).
+**Not measured:** the same on Linux, on this VPS, over the real network, or with two sites. The shop session expects a pass over two sites to take one to two minutes there and to stay under about 600 MB, because the sites are visited one after another. That is an expectation, not a measurement; the first runs on the VPS will be measured and reported before the timer is enabled.
+
+## What the shop session asks this session to do
+
+### 1. Audit first (read-only)
+
+Please answer these before changing anything, and write the answers into the reply note (see the end):
+
+- Free memory and CPU headroom at the busiest moments of the current services. Is there room for a 1 GB, one-core burst of up to four minutes, every 10 minutes?
+- Which minutes of the hour must stay free of extra load (analyses, order placement, the liveness timer). The shop session proposed minutes 7, 17, 27, 37, 47, 57; with a pass of up to two minutes that now overlaps minute 9 of the liveness timer. Please name the offset that suits the bots.
+- What happens to the bots if the monitor hits its memory cap, fills its disk quota, or saturates its CPU quota. The intent is that only the monitor suffers.
+- Whether installing the system libraries Chromium needs would upgrade or replace any package the bots depend on (see step 5).
+- Whether `/home/tradeai` and `/etc/tradeai` are unreadable for other users, and whether anything else on the machine is world-readable that should not be.
+- Free disk space, and whether a second tenant changes anything for the backups or the monitoring of the VPS.
+
+### 2. A separate unprivileged user
+
+Proposed name `kalmedmon`: no sudo, no password, home `/home/kalmedmon` with mode 750, not in the groups `tradeai`, `sudo`, `adm` or `docker`.
+
+### 3. This public key in `/home/kalmedmon/.ssh/authorized_keys`
+
+The private half is on the owner's laptop (`~/.ssh/kalmed_monitor_vps`) and is used for this purpose only.
+
+```text
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDW0XYks/IgySIa20yG1QGzwhxqcJO7VGItpGNFgvEYj kalmed-monitor (agent apteka)
+```
+
+Fingerprint: `SHA256:50hmPOlj4UDKqb2OXf+7vTUD6JB6rczHRtHSZkeRryA`.
+
+### 4. Hard limits on that user
+
+So that a fault in the monitor, or a runaway browser, cannot take resources from the bots. Proposed values, about twice the measured need; **adjust them to what the audit shows and report the values you set**:
+
+```text
+sudo systemctl set-property user-$(id -u kalmedmon).slice \
+  MemoryMax=1G MemoryHigh=800M MemorySwapMax=0 \
+  CPUQuota=100% CPUWeight=20 IOWeight=20 TasksMax=256
+```
+
+- `CPUQuota=100%` is one of the four cores. `CPUWeight=20` and `IOWeight=20` make the monitor yield to everything else when the machine is busy.
+- A disk limit for `/home/kalmedmon` of about 2 GB, if the file system allows quotas. If it does not, say so; the program caps its own logs and failure screenshots (planned: 200 MB) and the shop session will report disk use.
+- The monitor's own unit will additionally set a timeout of four minutes per pass and a raised OOM score, so the kernel picks it first.
+
+### 5. System libraries for Chromium (the only change outside the new user)
+
+Headless Chromium needs shared libraries that a server image usually lacks (NSS, ATK, GBM, fonts and similar). Playwright prints the exact list for this system without installing anything:
+
+```text
+npx --yes playwright@1.65 install-deps --dry-run chromium
+```
+
+Please review that list with `apt-get -s install …` before installing, and check that nothing the bots use gets upgraded or removed. If the list touches the bots' dependencies, or you prefer not to add packages to the host at all, choose another way to isolate the browser (for example a rootless container owned by `kalmedmon`) and describe what the shop session must do differently. Membership of the `docker` group is not acceptable, since it equals root.
+
+Note for the audit: Playwright starts Chromium without its own sandbox by default. The shop session accepts that because the browser loads only the owner's two sites, with all other hosts blocked, as a user with no privileges. If you want the Chromium sandbox on, Ubuntu 24.04 needs an AppArmor profile for it; say so and it will be added to the plan.
+
+### 6. Lingering
+
+`sudo loginctl enable-linger kalmedmon`, so that the user's timer runs without a login. From then on the shop session installs and updates everything itself as that user and never needs root.
+
+### 7. Node.js
+
+Tell the shop session which Node.js version, if any, is installed system-wide. If it is older than 20 or absent, do nothing: the monitor will keep its own copy inside `/home/kalmedmon`.
+
+### 8. Record the tenant
+
+Add the second tenant to `deploy/README.md` (user, limits, timer minutes, how to stop it), and delete this note when it is handled.
 
 ## What the shop session commits to
 
 - It logs in only as `kalmedmon`. It does not ask for the `ubuntu` key and will not use sudo.
-- Its first login is read-only reconnaissance (system version, memory, disk, outbound internet, timers).
-- The timer runs at minutes 7, 17, 27, 37, 47 and 57, away from the analyses (minute 3) and the liveness timer (minutes 4, 9, 14, ...).
+- Its first login is read-only reconnaissance. The first passes are run by hand and measured (duration, peak memory, CPU) and the numbers are given to the owner before the timer is enabled.
+- The timer runs only in the minutes this session names.
 - Its secrets (a Telegram bot token of its own, a healthchecks.io address of its own) go into `/home/kalmedmon/.config/kalmed-monitor/env`, mode 600, written by the owner. It uses none of Trade-AI's secrets, bots or checks.
-- If this session ever needs the monitor stopped: `sudo systemctl stop user@$(id -u kalmedmon)` stops everything of that user; nothing else depends on it.
+- To stop everything of the monitor at any time, without asking: `sudo systemctl stop user@$(id -u kalmedmon)`. Nothing else depends on it.
 
-## Open points for the owner
+## How to reply
 
-- The owner described the server to the shop session as "a bot that runs once an hour". It also runs the real-money micro-live bot, so the monitor was built without a browser and with the cap above. If this session sees a reason not to share the server at all, say so to the owner before doing steps 1–4.
+Leave the answers in the root of this project as `NOTE_FOR_APTEKA_SESSION_monitor-on-vps.md`: the audit findings, what was changed on the server, the limits that were set, the minutes for the timer, the Node.js version, and anything the shop session must do differently. The owner will point the shop session to it.
