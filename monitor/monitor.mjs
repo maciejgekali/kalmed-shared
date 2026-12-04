@@ -452,6 +452,12 @@ function parseArgs(argv) {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  // Stopped from outside (the timer's time limit): leave at once. Without this the browser is
+  // closed under the running check, which would then be reported as a failure of the site.
+  process.on('SIGTERM', () => {
+    console.error('monitor: zatrzymany z zewnątrz (SIGTERM) przed końcem przejścia; niczego nie zgłoszono');
+    process.exit(2);
+  });
   try {
     const args = parseArgs(process.argv.slice(2));
     const configDir = resolve(args.configDir);

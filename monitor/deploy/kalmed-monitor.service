@@ -25,6 +25,12 @@ ExecStart=%h/node/bin/node monitor.mjs --config-dir config/production --state-di
 TimeoutStartSec=225
 TimeoutStopSec=10
 
+# Chromium moves its processes into a scope of its own (app-org.chromium.Chromium-<pid>.scope, still
+# inside this user's slice and its limits), so stopping this unit does not reach them. Normally the
+# browser ends with the program. This line removes a browser that did not, after every pass.
+# It ends every Playwright browser of this user: do not run a pass by hand while the timer's pass runs.
+ExecStopPost=-/usr/bin/pkill -KILL -u %U -f %h/.cache/ms-playwright/
+
 # Exit code 1 = a site is down and the owner was told: the monitor did its job.
 # Exit code 2 = the monitor could not do its job: the unit shows as failed.
 SuccessExitStatus=1

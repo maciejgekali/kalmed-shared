@@ -2,7 +2,26 @@
 
 Monitor działa na maszynie właściciela, na której pracuje projekt Trade-AI (bot handlujący prawdziwymi pieniędzmi). Jest tam drugim lokatorem: ma własnego użytkownika `kalmedmon` bez uprawnień administratora i twarde limity. **Boty mają pierwszeństwo.** Ten plik opisuje warunki uzgodnione z sesją Trade-AI, instalację i codzienną obsługę.
 
-**Stan na 04.12.2026 (późny wieczór):** maszyna jest przygotowana przez sesję Trade-AI (04.12.2026), pliki z tego katalogu są napisane. **Na maszynie nic jeszcze nie jest zainstalowane; kroki instalacji poniżej nie były tam wykonywane.**
+**Stan na 04.12.2026 (ok. 23:40 UTC):** maszyna jest przygotowana przez sesję Trade-AI. W katalogu `kalmedmon` są zainstalowane Node.js 24.23.0, kod monitora i przeglądarka (kroki 1–4 poniżej). Przejścia próbne na produkcyjnym sklepie (`--dry-run`, bez wysyłania czegokolwiek) przechodzą w obu językach, z włączoną piaskownicą; zapora nie zatrzymała monitora. **Zegar nie jest włączony i nie ma jeszcze sekretów** (kroki 5–6): czekają na bota Telegram i sprawdzenie w healthchecks.io.
+
+## Pomiar z 04.12.2026 (maszyna docelowa, sklep produkcyjny, dwa języki)
+
+| Co | Wynik |
+|---|---|
+| Czas przejścia | 24 s (siedem przejść: 22–25 s; ok. 11 s na język) |
+| Pamięć Node.js, szczyt | 157 MB |
+| Pamięć przeglądarki, szczyt | 156 MB (w tym 103 MB pamięci własnej procesów; reszta to pliki przeglądarki w pamięci podręcznej) |
+| Razem naraz, szczyt | 313 MB (limit dławienia 1024 MB, limit twardy 1500 MB) |
+| Czas procesora | ok. 17 s na przejście (przeglądarka 13,6 s, Node.js 3,5 s) |
+| Procesy przeglądarki naraz | 7 |
+| Dysk | 521 MB z 2,9 GB (Node.js 208 MB, przeglądarka 287 MB, kod z pakietami 19 MB) |
+| Po przejściu | żaden proces nie zostaje; w `/tmp` nic od monitora |
+
+Cały użytkownik `kalmedmon` miał w czasie mierzonego przejścia najwyżej 914 MB, z czego ok. 600 MB to pliki w pamięci podręcznej pozostałe po instalacji (system zwalnia je sam, gdy zbliża się limit). Limit dławienia nie został ani razu osiągnięty (`memory.events`: `high 0`, `oom_kill 0`).
+
+**Przeglądarka przenosi swoje procesy do osobnej grupy** `app-org.chromium.Chromium-<pid>.scope` (przez systemd użytkownika). Grupa leży nadal w `user-1002.slice`, więc limity Trade-AI ją obejmują, ale: liczby, które systemd podaje dla samej usługi, dotyczą tylko Node.js, a zatrzymanie usługi nie sięga procesów przeglądarki. Dlatego plik usługi ma wiersz `ExecStopPost`, który po każdym przejściu usuwa przeglądarkę, gdyby została. Sprawdzone: po ubiciu programu przez limit czasu przeglądarka kończy się sama w ciągu 2 s.
+
+**Piaskownica działa:** procesy przeglądarki nie mają flagi `--no-sandbox`, a proces strony (renderer) jest potomkiem zagnieżdżonego procesu „zygote”, czyli działa w osobnych przestrzeniach nazw.
 
 ## Warunki uzgodnione z sesją Trade-AI (odpowiedź z 04.12.2026)
 
@@ -32,7 +51,7 @@ Właściciel wspomniał o trzech kolejnych projektach do pilnowania. Limity zost
 
 ## Jak przejście mieści się w czterech minutach
 
-- Plik usługi zatrzymuje przejście po 225 s i ubija je najpóźniej 10 s później.
+- Plik usługi zatrzymuje przejście po 225 s i ubija je najpóźniej 10 s później. Zatrzymany w ten sposób program kończy się od razu kodem 2 i niczego nie zgłasza (inaczej zamknięcie przeglądarki pod trwającym sprawdzeniem wyglądałoby jak awaria strony); alarm podnosi wtedy healthchecks.io, bo sygnał życia nie przyszedł.
 - Program sam kończy pracę przeglądarki po 175 s (`passBudgetSeconds` w `config/production/settings.json`); pozostałe sekundy są na wiadomość na Telegram i sygnał życia. Dzięki temu wolna strona kończy się zgłoszeniem, a nie ubitym programem.
 - Sprawdzenie, na które zabrakło czasu, nie jest ani awarią, ani potwierdzeniem, że strona działa: stan strony się nie zmienia, przejście kończy się kodem 2, a sygnał życia idzie jako „awaria” z opisem „PRZEJŚCIE NIEPEŁNE”.
 - Awaria, na której powtórne sprawdzenie zabrakło czasu, jest zgłaszana od razu, z dopiskiem „Sprawdzone raz”.
@@ -62,7 +81,7 @@ monitor/deploy/push-to-server.sh kalmedmon@178.32.38.238
 
 Skrypt wysyła tylko to, co jest zatwierdzone w Git (`HEAD`), podmienia cały katalog `~/kalmed-monitor/app`, nie rusza stanu ani sekretów i odmawia, gdy właśnie trwa przejście. Gdy zmienił się `package-lock.json`, wypisuje, że trzeba ponowić `npm ci` (i instalację przeglądarki, jeśli zmieniła się wersja Playwrighta).
 
-## Pierwsza instalacja (kroki; niewykonane)
+## Pierwsza instalacja (kroki 1–4 wykonane 04.12.2026; 5–6 czekają)
 
 Wszystko jako `kalmedmon`, poza minutami 58–02. W każdej sesji najpierw: `export TMPDIR=$HOME/tmp PATH=$HOME/node/bin:$PATH; mkdir -p $TMPDIR`.
 
@@ -89,7 +108,7 @@ Wszystko jako `kalmedmon`, poza minutami 58–02. W każdej sesji najpierw: `exp
      $HOME/node/bin/node monitor.mjs --config-dir config/production --state-dir $HOME/kalmed-monitor/var-proba --dry-run
    ```
 
-   Wynik (czas, szczyt pamięci, czas procesora) trafia do właściciela przed włączeniem zegara. Gdy zapora sklepu odeśle monitor do testu „czy jesteś człowiekiem”, program zgłosi „monitor zablokowany”; wyjątek w Cloudflare albo SiteGround dodaje właściciel.
+   Liczby, które `systemd-run` wypisze na końcu, dotyczą tylko Node.js (przeglądarka jest w osobnej grupie, patrz „Pomiar”). Wynik (czas, szczyt pamięci, czas procesora) trafia do właściciela przed włączeniem zegara. Gdy zapora sklepu odeśle monitor do testu „czy jesteś człowiekiem”, program zgłosi „monitor zablokowany”; wyjątek w Cloudflare albo SiteGround dodaje właściciel.
 5. **Sekrety** (wpisuje właściciel; plik `~/.config/kalmed-monitor/env`, tryb 600):
 
    ```text
