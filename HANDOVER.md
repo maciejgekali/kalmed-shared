@@ -7,7 +7,35 @@ Czytaj w całości na początku pracy nad wspólną wtyczką, zaraz po `AI_CONTE
 | Wtyczka | Wersja w repozytorium | kalmed.co.uk lokalnie | kalmed.co.uk produkcja | Apteka |
 |---|---|---|---|---|
 | KAL-Med Mail | 0.1.0 | dowiązana i włączona, bez ustawień (poczta idzie do Mailpita) | wgrana 2026-12-01 (osiem plików, bez `tests/`), **włączona, wysyłka przez Microsoft 365 działa od 2026-12-01 wieczorem** (nadawca `reception@kalmed.co.uk`) | nie podpięta (WP Mail SMTP Pro zostaje do decyzji właściciela; kroki: notatka `NOTE_FROM_KALMED_SESSION_mail-plugin-ready.md` w projekcie apteki) |
-| KAL-Med Cache | nie istnieje | – | – | – |
+| KAL-Med Cache | 1.0.0 (2026-12-05) | nie podpięta; ma jeszcze dwa własne moduły cache (wymiana: zob. „KAL-Med Cache 1.0.0”) | – | lokalnie dowiązana i włączona, scenariusze przechodzą; **na produkcji jeszcze nie ma** (wdrożenie = sesja 5 planu B3 w pliku przekazania apteki, po zgodzie właściciela) |
+
+## KAL-Med Cache 1.0.0 (2026-12-05)
+
+Napisana 2026-12-05 w sesji projektu apteki (sesja 4 planu B3) z modułu „Cache stron” przygotowanego w projekcie kalmed.co.uk (`C:\Projects\kalmed.co.uk\handoff\apteka-site-cache`). Opis, reguły, filtry i ograniczenia: `plugins/kalmed-cache/README.md`.
+
+**Ustalenia właściciela (2026-12-05, sesja apteki):**
+
+- Nazwa „KAL-Med Cache”, katalog `kalmed-cache`: „Zgoda”.
+- Wyprzedanie produktu (i jego powrót na stan) czyści całą witrynę: „Zgoda”.
+- Włączenie wtyczki na produkcji sklepu robi agent, nie właściciel w panelu: „Ty się zajmij -> jestem fanem automatyzacji, jak możesz Ty to zrobić to działaj”. Sklep robi to kodem własnej wtyczki (`kalmed-custom-features.php`: jednorazowe `activate_plugin()` ze znacznikiem w opcji `kalmed_cf_cache_plugin_activation`). Samo wdrożenie na produkcję nadal wymaga osobnej zgody właściciela.
+
+**Sprawdzone lokalnie w sklepie (WordPress 7.x, WooCommerce 11.3.1, WPML 5.2.0, PHP 8.4, atrapa `tests/fake-site-tools.php`):**
+
+- `php -l` wszystkich 11 plików.
+- `tests/scenarios-woocommerce.php`: 59 z 59 (dwa uruchomienia); `tests/scenarios-core.php`: 25 z 25, w tym 5 sprawdzeń integracji z WP-Optimize na atrapie jego funkcji.
+- Jednorazowe włączenie kodem sklepu: wtyczka włączona przy pierwszym żądaniu, jedno czyszczenie całej witryny, znacznik zapisany.
+- Ekran w panelu (pod menu „Apteka Kalmed”), kafelek na pulpicie sklepu i lista wtyczek bez ostrzeżeń PHP; oba przyciski; adres całej witryny, katalogu języka i obcego hosta odrzucony; zły token 403; gość nie czyści niczego.
+- Wykrywanie wdrożenia: zmiana daty pliku wtyczki sklepu, motywu potomnego i pliku tej wtyczki (przez dowiązanie) czyści całość przy pierwszym żądaniu, drugie żądanie nic nie czyści, plik z `tests/` nie jest obserwowany.
+- Awarie: błąd czyszczenia celowanego → czyszczenie całej witryny bez alarmu; wszystko odrzucane albo brak połączenia → „NIE wyczyszczony”, przerwa 2 minuty; wyłącznik `kalmed_cache_targeted` działa.
+
+**Nie sprawdzone:**
+
+1. Prawdziwy serwer SiteGround: czyszczenie pojedynczej ścieżki przez gniazdo Site Tools, zasięg `(.*)` dla adresów z parametrami, czas zlecenia.
+2. Prawdziwy WP-Optimize (lokalnie jest wyłączony): nazwy funkcji potwierdzone w jego kodzie 4.7.1, wywołania sprawdzone tylko na atrapie.
+3. Witryna bez WooCommerce i bez WPML (kalmed.co.uk): scenariusze rdzenia przeszły tylko w sklepie.
+4. Prawdziwy edytor, szybka edycja, edycja zbiorcza i import w przeglądarce; zamówienie złożone w przeglądarce.
+
+**Dla sesji kalmed.co.uk (gdy właściciel zdecyduje o wymianie jej modułów cache):** dowiązać katalog (`README.md`), uruchomić `tests/scenarios-core.php`, dopisać integrację z Polylangiem na wzór `includes/integrations/class-wpml.php` (bez niej czyszczenie celowane obejmuje jedną wersję językową), usunąć dwa stare moduły cache strony, podnieść wersję i dopisać `CHANGELOG.md`. Strona ma już stałą `KALMED_CF_MENU_SLUG`, więc ekran trafi pod jej menu. Sklep po takiej zmianie wdraża nową wersję dopiero po sprawdzeniu u siebie.
 
 ## Stan (2026-12-01)
 
@@ -74,4 +102,4 @@ Repozytorium założone 2026-12-01 w sesji 21 projektu kalmed.co.uk (wyjątek w�
 3. **Zostało do sprawdzenia na prawdziwej skrzynce:** punkty 3, 5 i 6 z listy „Nie sprawdzone”.
 4. **DKIM `kalmed.co.uk`: zrobione 2026-12-01** (właściciel; rekordy sprawdzone przez agenta w publicznym DNS, status w Microsoft 365 i wynik testu Gmail według relacji właściciela). Kroki i wartości: `docs/kalmed-mail-entra.md`, część „DKIM”. **Zostaje `apteka.kalmed.co.uk`:** każda poddomena wysyłająca pocztę potrzebuje własnej konfiguracji DKIM i własnej pary rekordów CNAME (dokumentacja Microsoftu, „Set up DKIM to sign mail from your Microsoft 365 domain”, odczytana 2026-12-01).
 5. **Zasada „kto zmienia repozytorium”: rozstrzygnięta** 2026-12-01 – sesja projektu, który jest akurat otwarty (`AI_CONTEXT.md`, punkt 1).
-6. **KAL-Med Cache:** plan jest w `C:\Projects\kalmed.co.uk\handoff\SHARED-PLUGIN-PLAN.md` (pisany przed założeniem tego repozytorium; miejsce `scratch\kalmed-shared` z planu zastępuje `C:\Projects\kalmed-shared`).
+6. **KAL-Med Cache:** wersja 1.0.0 jest w repozytorium od 2026-12-05 (zob. „KAL-Med Cache 1.0.0”). Dalej: wdrożenie na produkcję sklepu (sesja apteki, po zgodzie właściciela), potem obserwacja i stopniowe wyłączenie WP-Optimize w sklepie; na końcu wymiana modułów cache w kalmed.co.uk (sesja tamtego projektu, z integracją Polylang). Plan źródłowy: `C:\Projects\kalmed.co.uk\handoff\SHARED-PLUGIN-PLAN.md`.

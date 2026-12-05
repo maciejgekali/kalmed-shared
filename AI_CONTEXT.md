@@ -28,7 +28,7 @@ Wspólne wtyczki WordPress dla kalmed.co.uk (`C:\Projects\kalmed.co.uk`) i sklep
 
 - Na dysku jest jedna kopia kodu, tutaj. Projekt strony ma dowiązanie katalogu (junction) `wp-content\plugins\<wtyczka>` do `plugins\<wtyczka>` w tym repozytorium. Polecenie: `README.md`.
 - Na serwer wysyła projekt strony swoim skryptem wdrożeniowym (FTP), plik po pliku, ze ścieżką `wp-content/plugins/<wtyczka>/…`. Katalogu `tests/` nie wysyłamy.
-- Nową wtyczkę na produkcji włącza właściciel w panelu („Wtyczki → Włącz”).
+- Nową wtyczkę na produkcji włącza właściciel w panelu („Wtyczki → Włącz”) albo, gdy właściciel tak zdecyduje, jednorazowy kod własnej wtyczki strony (`activate_plugin()` ze znacznikiem w opcji, zapisanym przed próbą). Tak sklep włącza KAL-Med Cache: decyzja właściciela z 2026-12-05 („jak możesz Ty to zrobić to działaj”); rozciągnięcie jej na inne wtyczki i na kalmed.co.uk to wniosek agenta, nie decyzja właściciela.
 - Import bazy z paczki `.wpress` w projekcie strony nie może nadpisać dowiązanego katalogu: `scripts/unpack-wpress.js` projektu musi pomijać dowiązane wtyczki (w kalmed.co.uk od 2026-12-01).
 
 ## 5. Kod
