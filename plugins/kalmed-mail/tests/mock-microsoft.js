@@ -2,15 +2,15 @@
 // Microsoft Entra and "sendMail" of Microsoft Graph. It never sends anything anywhere; it records
 // what it was asked and answers the way the real services are documented to answer.
 //
-//   node mock-microsoft.js [port]        (default 8099, listens on 127.0.0.1 only)
+//   node mock-microsoft.js [port] [mailbox]   (defaults: 8099, reception@kalmed.co.uk; listens on 127.0.0.1 only)
 //
 // Behaviour is steered from the test through markers in the message subject:
 //   [revoke-token]  first request: the token is declared expired (401); the next token works
 //   [429-once]      first request: 429 with "Retry-After: 1"; the second one is accepted
 //   [500]           always 500
 //   [403]           always 403 ErrorAccessDenied
-// A mailbox other than ALLOWED_MAILBOX is refused with 403, like an application limited to one
-// mailbox in Exchange Online.
+// A mailbox other than the allowed one (second argument) is refused with 403, like an application
+// limited to one mailbox in Exchange Online.
 //
 //   GET  /__requests   everything recorded so far, as JSON
 //   POST /__reset      forget recorded requests (issued tokens stay valid)
@@ -21,7 +21,7 @@ const crypto = require('crypto');
 const port = parseInt(process.argv[2] || '8099', 10);
 const GOOD_SECRET = 'test-secret';
 const KNOWN_TENANT = 'test-tenant';
-const ALLOWED_MAILBOX = 'reception@kalmed.co.uk';
+const ALLOWED_MAILBOX = (process.argv[3] || 'reception@kalmed.co.uk').toLowerCase();
 
 let requests = [];
 let tokens = new Set();
