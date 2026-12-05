@@ -8,6 +8,7 @@ import { dirname, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { describeNavigationError, diagnose, shortUrl, StepFailure } from './lib/common.mjs';
+import { judgeMail, mailReportLine, NO_MAIL_STATS, readMailStatus, validateMail } from './lib/mail.mjs';
 import { inspectStyle, mergeStyle, validateStyle } from './lib/style.mjs';
 import * as pages from './scenarios/pages.mjs';
 import * as purchase from './scenarios/woocommerce-purchase.mjs';
@@ -36,6 +37,10 @@ const DEFAULT_SETTINGS = {
   // day, from the first pass at or after that time, saying for every site whether anything went
   // wrong since the previous report. null = no report. No extra pass is run for it.
   dailyReport: null,
+  // Reading the mail status address of a site that has a "mail" block (lib/mail.mjs): the longest
+  // wait for one answer and the pause before the second try. Two tries fit in 23 seconds and run
+  // beside the browser work, not after it.
+  mailRead: { timeoutMs: 10000, retryDelayMs: 3000 },
 };
 
 // A check is not started with less than this left of the pass budget.
@@ -57,6 +62,7 @@ export function normalizeSite(id, raw) {
   const mod = SCENARIOS[site.type];
   if (!mod) throw new Error(`site ${id}: unknown type "${site.type}" (known: ${Object.keys(SCENARIOS).join(', ')})`);
   validateStyle(site.style, `site ${id}`);
+  validateMail(site.mail, `site ${id}`);
   if (!Array.isArray(site.scenarios) || site.scenarios.length === 0) throw new Error(`site ${id}: scenarios is empty`);
   for (const sc of site.scenarios) {
     if (!sc.label) throw new Error(`site ${id}: every scenario needs a label`);
@@ -373,6 +379,17 @@ export async function runMonitor({ settings: rawSettings = {}, sites, env = {}, 
   const unchecked = (r) => !r.ok && r.kind === 'budget';
   const broken = (r) => !r.ok && r.kind !== 'budget';
 
+  // The mail status of the sites that have a "mail" block: plain requests, started now and read
+  // after the browser work, so they add nothing to the length of the pass.
+  const mailReads = new Map(sites.filter((s) => s.mail).map((s) => [s.id, readMailStatus({
+    site: s,
+    token: env[s.mail.tokenEnv] || '',
+    secretHeader,
+    userAgent: `Mozilla/5.0 (compatible; ${settings.userAgentSuffix})`,
+    ...DEFAULT_SETTINGS.mailRead,
+    ...settings.mailRead,
+  }).catch(() => ({ ok: false, why: 'błąd monitora przy odczycie' }))]));
+
   let results;
   try {
     results = await batch(sites.flatMap((site) => site.scenarios.map((sc) => [site, sc])));
@@ -467,7 +484,7 @@ export async function runMonitor({ settings: rawSettings = {}, sites, env = {}, 
     // (lastAlertAt stays empty), a lost "works again" message because the old state is kept.
     const written = delivery.sent || state.down ? state : before;
     writeState(stateFile, written);
-    kept.push({ site, stateFile, state: written });
+    kept.push({ site, stateFile, state: written, failed: failed.length > 0 });
     if (!delivery.sent) undelivered = true;
 
     const summary = `${site.name}: ${siteResults.map((r) => (r.ok ? `${r.label} OK ${(r.ms / 1000).toFixed(1)} s${r.fewestRules === null ? '' : `, najmniej reguł CSS na stronie: ${r.fewestRules}`}` : `${r.label} ${unchecked(r) ? 'NIE SPRAWDZONO' : 'BŁĄD'} [${r.step}] ${r.reason}`)).join(' | ')}`;
@@ -479,6 +496,30 @@ export async function runMonitor({ settings: rawSettings = {}, sites, env = {}, 
     reports.push(`${summary}${scriptErrors ? ` | błędy skryptów na stronach: ${scriptErrors}` : ''}${foreign.length ? ` | arkusze stylów z innych adresów, niesprawdzane: ${foreign.join(', ')}` : ''}${shots.length ? ` | zrzut ekranu: ${shots.join(', ')}` : ''}${message && !dryRun ? ` | Telegram: ${delivery.sent ? 'wysłano' : `NIE WYSŁANO – ${delivery.why}`}` : ''}`);
   }
 
+  // Mail of the sites that have a "mail" block, judged from the reads started at the beginning of
+  // the pass. Its state lives in the site's state file, under "mail".
+  const mailNotes = [];
+  let mailDown = false;
+  for (const k of kept) {
+    if (!k.site.mail) continue;
+    const read = await mailReads.get(k.site.id);
+    const verdict = judgeMail({ site: k.site, read, prev: k.state.mail, siteFailed: k.failed, nowMs: now(), label: (ms) => clock(settings, ms) });
+    let told = '';
+    for (const m of verdict.messages) {
+      let delivery = { sent: true };
+      if (dryRun) log(`${stamp()} WIADOMOŚĆ (tryb próbny, nie wysłano):\n${m.text}`);
+      else delivery = await sendTelegram(settings, env, m.text);
+      // What a message changes in the state is noted only once it was sent: a refused one goes out again.
+      if (delivery.sent) m.delivered(verdict.state);
+      else undelivered = true;
+      if (!dryRun) told = ` | Telegram: ${delivery.sent ? 'wysłano' : `NIE WYSŁANO – ${delivery.why}`}`;
+    }
+    k.state = { ...k.state, mail: verdict.state };
+    writeState(k.stateFile, k.state);
+    if (verdict.down) mailDown = true;
+    mailNotes.push(`poczta ${k.site.name}: ${verdict.summary}${told}`);
+  }
+
   // Morning report: once a day, from the first pass at or after the set time. Skipped while Telegram
   // refuses messages (it stays due and goes out with a later pass, the counts kept).
   let reportNote = '';
@@ -487,14 +528,17 @@ export async function runMonitor({ settings: rawSettings = {}, sites, env = {}, 
     const local = localTime(timeZone, now());
     const own = readOwnState(stateDir);
     if (local.time >= daily.time && own.reportDay !== local.day) {
-      const rows = kept.map((k) => reportLine(k.site, k.state, timeZone));
+      const rows = kept.flatMap((k) => [
+        reportLine(k.site, k.state, timeZone),
+        ...(k.site.mail ? [mailReportLine(k.site, k.state.mail, (ms) => localTime(timeZone, ms).label)] : []),
+      ]);
       const level = Math.max(own.blind ? 1 : 0, ...rows.map((r) => r.level));
       const text = `${['🟢', '🟡', '🔴'][level]} Raport poranny ${local.label}\n${rows.map((r) => r.text).join('\n')}${own.blind ? `\nMonitor: przejść bez wyniku (brak przeglądarki albo internetu): ${own.blind}` : ''}`;
       let delivery = { sent: true };
       if (dryRun) log(`${stamp()} RAPORT PORANNY (tryb próbny, nie wysłano):\n${text}`);
       else delivery = await sendTelegram(settings, env, text);
       if (delivery.sent) {
-        for (const k of kept) writeState(k.stateFile, { ...k.state, stats: { ...NO_STATS } });
+        for (const k of kept) writeState(k.stateFile, { ...k.state, stats: { ...NO_STATS }, ...(k.state.mail ? { mail: { ...k.state.mail, stats: { ...NO_MAIL_STATS } } } : {}) });
         writeState(ownStateFile(stateDir), { reportDay: local.day, blind: 0 });
       } else undelivered = true;
       reportNote = dryRun ? '' : ` | raport poranny: ${delivery.sent ? 'wysłano' : `NIE WYSŁANO – ${delivery.why}`}`;
@@ -503,10 +547,11 @@ export async function runMonitor({ settings: rawSettings = {}, sites, env = {}, 
 
   const anyFailed = allFailed.length > 0;
   // An incomplete pass goes out as a failed heartbeat: the monitor did not see everything it should.
-  const beat = dryRun ? 'pominięty (tryb próbny)' : await ping(env, undelivered || incomplete || (anyFailed && settings.heartbeatFailWhenDown), `${incomplete ? `PRZEJŚCIE NIEPEŁNE: ${OUT_OF_TIME} (limit ${settings.passBudgetSeconds} s)\n` : ''}${summaries.join('\n')}`);
-  log(`${stamp()} ${anyFailed ? 'AWARIA' : incomplete ? 'PRZEJŚCIE NIEPEŁNE' : 'OK'}: ${reports.join(' || ')}${anyFailed && incomplete ? ' | przejście niepełne' : ''}${reportNote} | sygnał życia: ${beat}`);
+  // A mail problem counts like a broken site: a failed heartbeat and exit code 1.
+  const beat = dryRun ? 'pominięty (tryb próbny)' : await ping(env, undelivered || incomplete || ((anyFailed || mailDown) && settings.heartbeatFailWhenDown), `${incomplete ? `PRZEJŚCIE NIEPEŁNE: ${OUT_OF_TIME} (limit ${settings.passBudgetSeconds} s)\n` : ''}${[...summaries, ...mailNotes].join('\n')}`);
+  log(`${stamp()} ${anyFailed ? 'AWARIA' : incomplete ? 'PRZEJŚCIE NIEPEŁNE' : mailDown ? 'KŁOPOT Z POCZTĄ' : 'OK'}: ${[...reports, ...mailNotes].join(' || ')}${anyFailed && incomplete ? ' | przejście niepełne' : ''}${reportNote} | sygnał życia: ${beat}`);
   if (undelivered || incomplete) return 2;
-  return anyFailed ? 1 : 0;
+  return anyFailed || mailDown ? 1 : 0;
 }
 
 function parseArgs(argv) {

@@ -160,6 +160,26 @@ Wklej każdą wartość zaraz po znaku `=` w jej wierszu. Zapis: `Ctrl+O`, `Ente
 
 Doświadczenie z 04.12.2026: edytor przerwany bez zapisu zostawia wpisy w pliku `env.save` obok. Identyfikatora rozmowy nie trzeba szukać ręcznie: gdy token jest już w pliku, a właściciel napisał do bota, agent odczytuje identyfikator na maszynie zapytaniem `getUpdates` i wpisuje go sam (token nie opuszcza maszyny).
 
+## Token odczytu stanu poczty (od wersji 2.2.0; jeszcze niewykonane)
+
+Strona z blokiem `mail` w swoim pliku potrzebuje na maszynie czwartej wartości w pliku sekretów: tokenu, po którym wtyczka KAL-Med Mail tej strony wpuszcza monitor. Dwie drogi:
+
+**A. Token powstaje na maszynie i jej nie opuszcza (zalecane).** Polecenie tworzy losowy token, dopisuje go do pliku sekretów i wypisuje tylko jego skrót SHA-256. Skrót nie jest sekretem: nie da się z niego odtworzyć tokenu.
+
+```text
+ssh -i ~/.ssh/kalmed_monitor_vps kalmedmon@178.32.38.238 "T=\$(openssl rand -hex 32) && printf 'KALMED_MONITOR_MAIL_TOKEN_APTEKA=%s\n' \"\$T\" >> ~/.config/kalmed-monitor/env && printf '%s' \"\$T\" | sha256sum | cut -d' ' -f1"
+```
+
+Skrót trafia do kodu strony przez filtr wtyczki (w sklepie: własna wtyczka `kalmed-custom-features`):
+
+```php
+add_filter( 'kalmed_mail_status_token_hashes', static fn( array $hashes ): array => array_merge( $hashes, [ '<skrót>' ] ) );
+```
+
+**B. Token powstaje w panelu strony.** KAL-Med → Poczta → „Utwórz token”; token jest pokazywany raz i właściciel wkleja go do pliku sekretów (`nano`, jak w części C wyżej) w wierszu `KALMED_MONITOR_MAIL_TOKEN_APTEKA=`.
+
+Kolejność przy pierwszym włączeniu: najpierw wtyczka 0.2.0 i token po stronie sklepu, potem wartość na maszynie, na końcu blok `mail` w `config/production/sites/apteka.json` i wysyłka kodu. Blok dodany wcześniej da po trzech przejściach alarm „monitor nie może odczytać stanu poczty”.
+
 ## Obsługa
 
 | Potrzeba | Polecenie (jako `kalmedmon`) |

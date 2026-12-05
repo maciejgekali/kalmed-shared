@@ -62,6 +62,7 @@ Każde przejście zostawia w sklepie jedną sesję gościa z koszykiem na język
 | `scenarios/pages.mjs` | sprawdzenie stron witryny bez sklepu (otwiera strony, szuka wymaganych elementów, niczego nie klika) |
 | `lib/common.mjs` | rozpoznawanie strony błędu i zapory |
 | `lib/style.mjs` | wykrywanie strony bez stylu albo ze zepsutym stylem |
+| `lib/mail.mjs` | odczyt stanu poczty strony (wtyczka KAL-Med Mail), alarm o poczcie, wiersz „Poczta” w raporcie porannym |
 | `tools/style-report.mjs` | pomocnik do pisania reguł stylu: pokazuje arkusze, liczbę reguł CSS i wygląd wskazanych elementów |
 | `config/production/` | ustawienia dla produkcji: `settings.json` i jeden plik na stronę w `sites/` |
 | `config/local/` | to samo dla kopii lokalnej sklepu (`http://localhost:8080`) |
@@ -132,10 +133,38 @@ Wartości do reguł pokazuje pomocnik (tylko czyta strony, niczego nie klika):
 node tools/style-report.mjs https://adres/ https://adres/kontakt/ --probe "#main-container|display" --probe "header|position"
 ```
 
+### Poczta strony (blok `mail`)
+
+Nieobowiązkowy blok w pliku strony. Strona musi mieć wtyczkę KAL-Med Mail w wersji 0.2.0 albo nowszej; jej adres stanu odpowiada samymi liczbami i godzinami (opis: `plugins/kalmed-mail/README.md`, „Kontrola połączenia i odczyt stanu”).
+
+```json
+"mail": { "tokenEnv": "KALMED_MONITOR_MAIL_TOKEN_APTEKA" }
+```
+
+- `tokenEnv`: nazwa zmiennej środowiskowej z tokenem odczytu stanu tej strony. Sam token jest sekretem maszyny, jak token Telegrama.
+- Nieobowiązkowe: `statusPath` (domyślnie `/wp-json/kalmed-mail/v1/status`), `queueAlarmMinutes` (60), `checkStaleMinutes` (150), `unreadablePasses` (3), `reminderMinutes` (120).
+
+Przy każdym przejściu monitor wysyła jedno zwykłe zapytanie (bez przeglądarki) równolegle z pracą przeglądarki, więc przejście nie trwa dłużej. Alarm na Telegram idzie, gdy:
+
+| Co widzi monitor | Kiedy alarm |
+|---|---|
+| wiadomość przepadła (wtyczka nie wysłała jej mimo ponawiania albo ponawianie jest wyłączone) | od razu, raz na każdą nową stratę |
+| wiadomości czekają w kolejce ponowień | gdy najstarsza czeka ponad 60 minut |
+| wysyłka przez Microsoft 365 jest na stronie wyłączona albo niepełna | od razu |
+| kontrola wtyczki „co godzinę”: Microsoft odmawia tokenu (400, 401, 403) | od razu |
+| ta sama kontrola: brak odpowiedzi albo błąd serwera | po drugiej nieudanej kontroli z rzędu |
+| kontrola nie wykonała się od 150 minut (WP-Cron strony stoi) | od razu |
+| adresu stanu nie da się odczytać (404, 403, brak odpowiedzi, brak tokenu na maszynie) | po trzecim przejściu z rzędu |
+
+Kłopot, który trwa, jest przypominany co 2 godziny; po ustąpieniu przychodzi „poczta znów działa”. Kłopot z pocztą daje kod wyjścia 1 i sygnał życia „awaria”, jak zepsuta strona. Gdy sama strona nie przechodzi sprawdzenia, poczta nie jest w tym przejściu oceniana. Raport poranny ma dla takiej strony osobny wiersz „Poczta”: kiedy ostatnio przyjęto wiadomość, ile czeka, ile utracono w 24 godzinach, wynik ostatniej kontroli i ostrzeżenie na 30 dni przed wygaśnięciem hasła aplikacji.
+
+Czego ten odczyt nie pokaże: wiadomości, którą Microsoft przyjął, a która nie doszła do odbiorcy (spam, odrzucenie przez serwer odbiorcy). To widać tylko w Microsoft 365.
+
 Sekrety nie leżą w repozytorium. Program czyta je ze zmiennych środowiskowych:
 
 | Zmienna | Znaczenie |
 |---|---|
+| nazwa z `mail.tokenEnv` pliku strony, np. `KALMED_MONITOR_MAIL_TOKEN_APTEKA` | token odczytu stanu poczty tej strony; wysyłany tylko do niej, w nagłówku `X-Kalmed-Mail-Token` |
 | `KALMED_MONITOR_TELEGRAM_TOKEN` | token bota Telegram |
 | `KALMED_MONITOR_TELEGRAM_CHAT_ID` | identyfikator rozmowy, do której idą alarmy |
 | `KALMED_MONITOR_HEARTBEAT_URL` | adres sygnału życia w healthchecks.io |
@@ -158,6 +187,12 @@ npm test
 - `--only <nazwa>`: tylko jedna strona.
 - `--state-dir <katalog>`: gdzie program pamięta, czy trwa awaria, i gdzie zapisuje zrzuty ekranu (domyślnie `var/` w katalogu ustawień; nie jest śledzony przez Git).
 - Kod wyjścia: 0 – wszystkie strony działają; 1 – awaria potwierdzona i zgłoszona; 2 – monitor nie mógł zrobić swojego (przeglądarka się nie uruchomiła, brak internetu, wiadomość niewysłana, zabrakło czasu na część sprawdzeń).
+
+## Co sprawdzono 05.12.2026 (poczta, wersja 2.2.0)
+
+- 47 testów automatycznych przechodzi: 34 wcześniejsze bez zmian i 13 nowych dotyczących poczty (poczta działa i nic nie jest wysyłane; strona bez bloku `mail` nie jest pytana; kolejka ponad godzinę: alarm, cisza, przypomnienie, powrót; utracona wiadomość zgłaszana raz; alarm i powrót odrzucone przez Telegram wysyłane przy następnym przejściu; wysyłka wyłączona albo niepełna; trzy przypadki kontroli „co godzinę”; nieczytelny adres stanu po trzecim przejściu; 404, zły token, brak tokenu i odpowiedź nie w tym formacie; zepsuty sklep nie daje alarmu o poczcie; wiersz „Poczta” w raporcie porannym w czterech stanach; błędny blok `mail`). Token nie trafia do dziennika.
+- Kopia lokalna sklepu z prawdziwą wtyczką KAL-Med Mail 0.2.0 (tryb próbny): monitor odczytał adres stanu i zgłosił „wysyłka przez Microsoft 365 jest wyłączona”, zgodnie ze stanem kopii.
+- **Nie sprawdzono:** maszyny docelowej i produkcji (plik `config/production/sites/apteka.json` nie ma jeszcze bloku `mail`, więc zachowanie monitora na maszynie się nie zmienia, dopóki sklep nie przejdzie na KAL-Med Mail); czy zapora SiteGround albo Cloudflare przepuszcza zapytanie spoza przeglądarki do `/wp-json/`.
 
 ## Co sprawdzono 04.12.2026
 

@@ -10,7 +10,9 @@ import { after, before, beforeEach, test } from 'node:test';
 import { normalizeSite, runMonitor } from '../monitor.mjs';
 
 const TOKEN = 'TEST-TOKEN-123';
-const fake = { mode: 'ok', extraCss: false, slowMs: 0, telegramStatus: 200, messages: [], pings: [], pingBodies: [], trackerHits: 0, secretSeen: [] };
+const MAIL_TOKEN = 'MAIL-TOKEN-456';
+// mail: what the status address of the KAL-Med Mail plugin answers; null = the site has no such address (404).
+const fake = { mode: 'ok', extraCss: false, slowMs: 0, telegramStatus: 200, messages: [], pings: [], pingBodies: [], trackerHits: 0, secretSeen: [], mail: null, mailSeen: [] };
 let server;
 let tracker;
 let base;
@@ -61,6 +63,13 @@ before(async () => {
       if (path.startsWith('/hc/')) { fake.pings.push(path); fake.pingBodies.push(body); return send(200, 'OK'); }
       if (path === '/control') return send(204, '');
       if (path === '/favicon.ico') return send(204, '');
+      if (path === '/wp-json/kalmed-mail/v1/status') {
+        fake.mailSeen.push({ token: req.headers['x-kalmed-mail-token'] || '', query: url.search, agent: req.headers['user-agent'] || '' });
+        if (!fake.mail) return send(404, '{"code":"rest_no_route"}', { 'content-type': 'application/json' });
+        if (req.headers['x-kalmed-mail-token'] !== MAIL_TOKEN) return send(403, '{"code":"rest_forbidden"}', { 'content-type': 'application/json' });
+        if (fake.mail.status) return send(fake.mail.status, fake.mail.text || '{}', { 'content-type': 'application/json' });
+        return json(mailData(fake.mail));
+      }
       if (path === '/style.css') {
         if (fake.mode === 'css-404') return send(404, html('<h1>Nie znaleziono</h1>'));
         if (fake.mode === 'css-html') return send(200, html('<h1>Strona zamiast pliku</h1>'));
@@ -114,7 +123,25 @@ before(async () => {
 
 after(() => { server.close(); tracker.close(); });
 
-beforeEach(() => { Object.assign(fake, { mode: 'ok', extraCss: false, slowMs: 0, telegramStatus: 200, messages: [], pings: [], pingBodies: [], trackerHits: 0, secretSeen: [] }); });
+beforeEach(() => { Object.assign(fake, { mode: 'ok', extraCss: false, slowMs: 0, telegramStatus: 200, messages: [], pings: [], pingBodies: [], trackerHits: 0, secretSeen: [], mail: null, mailSeen: [] }); });
+
+// The answer of the plugin's status address: all is well unless `over` says otherwise. Times in
+// `over` are seconds before "now" of the site (ago), turned into Unix times here.
+function mailData(over = {}) {
+  const t = Math.floor(Date.now() / 1000);
+  const ago = (s) => (s === null || s === undefined ? null : t - s);
+  return {
+    plugin: '0.2.0',
+    time: t,
+    switched_on: over.switchedOn ?? true,
+    sending: over.sending ?? true,
+    queue: { enabled: true, waiting: over.waiting ?? 0, oldest: ago(over.oldestAgo), failed_runs: 0, last_run: null, next_run: null },
+    lost: { last_24h: over.lost24 ?? 0, last: over.lostAt ?? ago(over.lostAgo), kept: over.lost24 ?? 0 },
+    check: { time: 'checkAgo' in over ? ago(over.checkAgo) : t - 600, ok: 'checkOk' in over ? over.checkOk : true, status: over.checkStatus ?? 200, failures: over.checkFailures ?? 0, next: t + 3000 },
+    journal: { entries: 5, accepted: 5, lost: 0, last_accepted: 'acceptedAgo' in over ? ago(over.acceptedAgo) : t - 300, last_lost: null },
+    secret_days_left: 'secretDays' in over ? over.secretDays : 200,
+  };
+}
 
 const shop = (overrides = {}) => normalizeSite('sklep', {
   name: 'Sklep testowy', baseUrl: base, type: 'woocommerce-purchase',
@@ -529,4 +556,249 @@ test('style block with a mistake is refused with a clear reason', () => {
   assert.throws(() => normalizeSite('x', site({ checks: [{ selector: 'a' }] })), /every style check needs selector, property and one of/);
   assert.throws(() => normalizeSite('x', site({ minRules: 'dużo' })), /minRules/);
   assert.throws(() => normalizeSite('x', site(undefined, { style: { ignore: 'x' } })), /page \/: style\.ignore/);
+});
+
+// --- Mail: the status address of the KAL-Med Mail plugin, for sites whose file has a "mail" block.
+
+const MAIL = { mail: { tokenEnv: 'KALMED_MONITOR_MAIL_TOKEN_SKLEP' } };
+const mailSetup = ({ settings = {}, env = { KALMED_MONITOR_MAIL_TOKEN_SKLEP: MAIL_TOKEN } } = {}) => setup({
+  sites: [shop({ ...onePL, ...MAIL })], env, settings: { mailRead: { timeoutMs: 2000, retryDelayMs: 10 }, ...settings },
+});
+const later = (minutes) => ({ clock: () => Date.now() + minutes * 60000 });
+
+test('mail that works: nothing is sent, the log says so, the token travels in a header and never reaches the log', async () => {
+  const t = mailSetup();
+  fake.mail = {};
+  assert.equal(await t.run(), 0);
+  assert.deepEqual(fake.messages, []);
+  assert.deepEqual(fake.pings, ['/hc/abc']);
+  assert.match(t.logLines.at(-1), /OK: Sklep testowy: PL OK .* \|\| poczta Sklep testowy: wysyłka włączona, w kolejce 0, utracone w 24 godz\. 0, kontrola OK \| sygnał życia: wysłany$/);
+  assert.equal(fake.mailSeen.length, 1);
+  assert.equal(fake.mailSeen[0].token, MAIL_TOKEN);
+  assert.match(fake.mailSeen[0].query, /^\?nc=\w+$/);
+  assert.match(fake.mailSeen[0].agent, /KalmedMonitor/);
+  assert.match(fake.pingBodies[0], /poczta Sklep testowy: wysyłka włączona/);
+
+  assert.equal(await t.run(), 0);
+  assert.notEqual(fake.mailSeen[1].query, fake.mailSeen[0].query, 'a new address every pass, so no cache can answer');
+  assert.ok(!t.logLines.join('\n').includes(MAIL_TOKEN));
+});
+
+test('site without a mail block: its status address is never asked', async () => {
+  const t = setup({ sites: [shop(onePL)] });
+  fake.mail = {};
+  assert.equal(await t.run(), 0);
+  assert.equal(fake.mailSeen.length, 0);
+  assert.doesNotMatch(t.logLines.at(-1), /poczta/);
+});
+
+test('messages waiting for over an hour: alarm, silence, reminder after two hours, recovery', async () => {
+  const t = mailSetup();
+  fake.mail = { waiting: 2, oldestAgo: 600 };
+  assert.equal(await t.run(), 0, 'ten minutes in the queue is the plugin retrying, not news');
+  assert.deepEqual(fake.messages, []);
+
+  fake.mail = { waiting: 3, oldestAgo: 4000 };
+  assert.equal(await t.run(), 1);
+  assert.equal(fake.messages.length, 1);
+  assert.match(fake.messages[0], /^🔴 Sklep testowy: poczta – Microsoft 365 nie przyjmuje wiadomości: czeka 3, najstarsza od \d\d\.\d\d, \d\d:\d\d \(67 min\)\.\nGodzina: /);
+  assert.equal(fake.pings.at(-1), '/hc/abc/fail');
+  assert.match(t.logLines.at(-1), /KŁOPOT Z POCZTĄ: Sklep testowy: PL OK .* \|\| poczta Sklep testowy: KŁOPOT: Microsoft 365 nie przyjmuje/);
+
+  assert.equal(await t.run({}, later(30)), 1);
+  assert.equal(fake.messages.length, 1, 'no reminder after half an hour');
+  assert.equal(await t.run({}, later(121)), 1);
+  assert.match(fake.messages[1], /^🔴 Sklep testowy: poczta nadal – Microsoft 365 nie przyjmuje wiadomości.*\nOd \d\d\.\d\d, \d\d:\d\d \(2 godz\. 1 min\)\.$/);
+
+  fake.mail = {};
+  assert.equal(await t.run({}, later(130)), 0);
+  assert.match(fake.messages[2], /^🟢 Sklep testowy: poczta znów działa\. Kłopot trwał ok\. 2 godz\. 10 min/);
+  assert.equal(await t.run({}, later(140)), 0);
+  assert.equal(fake.messages.length, 3);
+});
+
+test('a lost message is told once; the next lost one is told again', async () => {
+  const t = mailSetup();
+  const lostAt = Math.floor(Date.now() / 1000) - 120;
+  fake.mail = { lost24: 1, lostAt };
+  assert.equal(await t.run(), 0, 'an event, not a lasting failure');
+  assert.equal(fake.messages.length, 1);
+  assert.match(fake.messages[0], /^🔴 Sklep testowy: poczta – wiadomość nie została wysłana i przepadła \(ostatnia \d\d\.\d\d, \d\d:\d\d; w ostatnich 24 godz\.: 1\)/);
+  assert.equal(await t.run(), 0);
+  assert.equal(fake.messages.length, 1);
+
+  fake.mail = { lost24: 2, lostAt: lostAt + 100 };
+  assert.equal(await t.run(), 0);
+  assert.match(fake.messages[1], /w ostatnich 24 godz\.: 2/);
+});
+
+test('alarm about a lost message that Telegram refused is sent with the next pass', async () => {
+  const t = mailSetup();
+  fake.mail = { lost24: 1, lostAt: Math.floor(Date.now() / 1000) - 60 };
+  fake.telegramStatus = 500;
+  assert.equal(await t.run(), 2);
+  assert.deepEqual(fake.messages, []);
+  assert.match(t.logLines.at(-1), /poczta Sklep testowy: .* \| Telegram: NIE WYSŁANO/);
+  fake.telegramStatus = 200;
+  assert.equal(await t.run(), 0);
+  assert.equal(fake.messages.length, 1);
+  assert.equal(await t.run(), 0);
+  assert.equal(fake.messages.length, 1);
+});
+
+test('mail problem and recovery that Telegram refused are sent with the next pass', async () => {
+  const t = mailSetup();
+  fake.mail = { sending: false, switchedOn: false };
+  fake.telegramStatus = 500;
+  assert.equal(await t.run(), 2);
+  fake.telegramStatus = 200;
+  assert.equal(await t.run(), 1);
+  assert.match(fake.messages[0], /poczta nadal – wysyłka przez Microsoft 365 jest wyłączona/);
+
+  fake.mail = {};
+  fake.telegramStatus = 500;
+  assert.equal(await t.run(), 2);
+  fake.telegramStatus = 200;
+  assert.equal(await t.run(), 0);
+  assert.match(fake.messages[1], /poczta znów działa/);
+  assert.equal(fake.messages.length, 2);
+});
+
+test('sending through Microsoft 365 switched off or incomplete on the site: alarm at once', async () => {
+  let t = mailSetup();
+  fake.mail = { sending: false, switchedOn: false };
+  assert.equal(await t.run(), 1);
+  assert.match(fake.messages[0], /poczta – wysyłka przez Microsoft 365 jest wyłączona; poczta idzie zwykłą drogą serwera\./);
+
+  fake.messages.length = 0;
+  t = mailSetup();
+  fake.mail = { sending: false, switchedOn: true };
+  assert.equal(await t.run(), 1);
+  assert.match(fake.messages[0], /włączona, ale ustawienia są niepełne/);
+});
+
+test('hourly self-check of the plugin: a refusal is told at once, no answer after the second failure, a check that stopped too', async () => {
+  let t = mailSetup();
+  fake.mail = { checkOk: false, checkStatus: 401, checkFailures: 1 };
+  assert.equal(await t.run(), 1);
+  assert.match(fake.messages[0], /poczta – Microsoft nie wydaje stronie tokenu \(HTTP 401; nieudanych kontroli z rzędu: 1\)/);
+
+  fake.messages.length = 0;
+  t = mailSetup();
+  fake.mail = { checkOk: false, checkStatus: 0, checkFailures: 1 };
+  assert.equal(await t.run(), 0);
+  assert.deepEqual(fake.messages, []);
+  fake.mail = { checkOk: false, checkStatus: 0, checkFailures: 2 };
+  assert.equal(await t.run(), 1);
+  assert.match(fake.messages[0], /Microsoft nie wydaje stronie tokenu \(brak odpowiedzi; nieudanych kontroli z rzędu: 2\)/);
+
+  fake.messages.length = 0;
+  t = mailSetup();
+  fake.mail = { checkAgo: 4 * 3600 };
+  assert.equal(await t.run(), 1);
+  assert.match(fake.messages[0], /kontrola połączenia co godzinę nie wykonała się od \d\d\.\d\d, \d\d:\d\d \(WP-Cron strony nie działa\?\)/);
+
+  fake.messages.length = 0;
+  t = mailSetup();
+  fake.mail = { checkAgo: null, checkOk: null };
+  assert.equal(await t.run(), 0, 'a check that has not run yet is given time');
+  assert.equal(await t.run({}, later(151)), 1);
+  assert.match(fake.messages[0], /nie wykonała się ani razu/);
+});
+
+test('status address that cannot be read: told after the third pass in a row, then recovery', async () => {
+  const t = mailSetup();
+  fake.mail = { status: 503 };
+  assert.equal(await t.run(), 0);
+  assert.equal(fake.mailSeen.length, 2, 'a server error is asked about twice in one pass');
+  assert.match(t.logLines.at(-1), /poczta Sklep testowy: stan nieodczytany \(HTTP 503\), z rzędu: 1/);
+  assert.equal(await t.run(), 0);
+  assert.deepEqual(fake.messages, []);
+  assert.equal(await t.run(), 1);
+  assert.match(fake.messages[0], /poczta – monitor nie może odczytać stanu poczty \(HTTP 503\); przejść z rzędu: 3\./);
+
+  fake.mail = {};
+  assert.equal(await t.run(), 0);
+  assert.match(fake.messages[1], /poczta znów działa/);
+});
+
+test('plugin switched off on the site (404), a wrong token (403) and a missing token: reported as unreadable, the token stays out of the log', async () => {
+  let t = mailSetup();
+  assert.equal(await t.run(), 0);
+  assert.match(t.logLines.at(-1), /stan nieodczytany \(HTTP 404\)/);
+  assert.equal(fake.mailSeen.length, 1, 'a refusal is not asked about twice');
+
+  t = mailSetup({ env: { KALMED_MONITOR_MAIL_TOKEN_SKLEP: 'WRONG-TOKEN-789' } });
+  fake.mail = {};
+  assert.equal(await t.run(), 0);
+  assert.match(t.logLines.at(-1), /stan nieodczytany \(HTTP 403\)/);
+  assert.ok(!t.logLines.join('\n').includes('WRONG-TOKEN-789'));
+
+  fake.mailSeen.length = 0;
+  t = mailSetup({ env: {} });
+  assert.equal(await t.run(), 0);
+  assert.match(t.logLines.at(-1), /stan nieodczytany \(brak tokenu na maszynie monitora \(zmienna KALMED_MONITOR_MAIL_TOKEN_SKLEP\)\)/);
+  assert.equal(fake.mailSeen.length, 0);
+
+  t = mailSetup();
+  fake.mail = { status: 200, text: '<html>strona logowania</html>' };
+  assert.equal(await t.run(), 0);
+  assert.match(t.logLines.at(-1), /stan nieodczytany \(odpowiedź nie jest w formacie JSON\)/);
+  fake.mail = { status: 200, text: '{"plugin":"9.9"}' };
+  assert.equal(await t.run(), 0);
+  assert.match(t.logLines.at(-1), /stan nieodczytany \(odpowiedź w nieznanym układzie\), z rzędu: 2/);
+});
+
+test('broken shop: its mail is not judged, only the shop is reported', async () => {
+  const t = mailSetup();
+  fake.mode = 'fatal';
+  for (let i = 0; i < 4; i++) assert.equal(await t.run(), 1);
+  assert.equal(fake.messages.length, 1);
+  assert.doesNotMatch(fake.messages[0], /poczta/);
+  assert.match(t.logLines.at(-1), /poczta Sklep testowy: nie oceniana \(strona nie działa\)/);
+});
+
+test('morning report has its own line for the mail', async () => {
+  const t = mailSetup({ settings: REPORT });
+  fake.mail = {};
+  assert.equal(await t.run({}, at('2026-12-05T09:05:20Z')), 0);
+  assert.match(fake.messages[0], /^🟢 Raport poranny 05\.12, 09:05\n127\.0\.0\.1:\d+ – żadnych błędów \(sprawdzeń: 1\)\nPoczta 127\.0\.0\.1:\d+ – działa: ostatnia wiadomość przyjęta 05\.12, 09:00; w kolejce: 0; utraconych w ostatnich 24 godz\.: 0; kontrola połączenia 05\.12, 08:55: OK$/);
+
+  // A day with a lost message and an application secret about to expire.
+  fake.mail = { lost24: 1, lostAt: Math.floor(Date.now() / 1000) - 3600, secretDays: 10 };
+  assert.equal(await t.run({}, at('2026-12-06T09:05:20Z')), 0);
+  assert.match(fake.messages[1], /przepadła/);
+  assert.match(fake.messages[2], /^🟡 Raport poranny 06\.12, 09:05\n.*\nPoczta 127\.0\.0\.1:\d+ – uwaga: ostatnia wiadomość przyjęta 06\.12, 09:00; w kolejce: 0; utraconych w ostatnich 24 godz\.: 1; kontrola połączenia 06\.12, 08:55: OK; hasło aplikacji w Microsoft Entra wygasa za 10 dni$/);
+
+  // A problem that lasts, and one that is over.
+  fake.mail = { sending: false, switchedOn: false };
+  assert.equal(await t.run({}, at('2026-12-06T22:05:20Z')), 1);
+  assert.equal(await t.run({}, at('2026-12-07T09:05:20Z')), 1);
+  assert.match(fake.messages.at(-1), /^🔴 Raport poranny 07\.12, 09:05\n.*\nPoczta 127\.0\.0\.1:\d+ – KŁOPOT trwa od 06\.12, 22:05: wysyłka przez Microsoft 365 jest wyłączona; poczta idzie zwykłą drogą serwera$/);
+  fake.mail = {};
+  assert.equal(await t.run({}, at('2026-12-07T10:05:20Z')), 0);
+  // A problem that began and ended between two reports is counted in the next one.
+  fake.mail = { sending: false, switchedOn: true };
+  assert.equal(await t.run({}, at('2026-12-07T12:05:20Z')), 1);
+  fake.mail = {};
+  assert.equal(await t.run({}, at('2026-12-07T13:05:20Z')), 0);
+  assert.equal(await t.run({}, at('2026-12-08T09:05:20Z')), 0);
+  assert.match(fake.messages.at(-1), /^🟡 Raport poranny 08\.12, 09:05\n.*\nPoczta 127\.0\.0\.1:\d+ – uwaga: .*; kłopotów od poprzedniego raportu: 1$/);
+  assert.equal(await t.run({}, at('2026-12-09T09:05:20Z')), 0);
+  assert.match(fake.messages.at(-1), /^🟢 Raport poranny 09\.12, 09:05\n.*\nPoczta 127\.0\.0\.1:\d+ – działa: /);
+});
+
+test('morning report when the mail status was never read', async () => {
+  const t = mailSetup({ settings: REPORT });
+  assert.equal(await t.run({}, at('2026-12-05T09:05:20Z')), 0);
+  assert.match(fake.messages[0], /^🟡 Raport poranny 05\.12, 09:05\n.*\nPoczta 127\.0\.0\.1:\d+ – stanu nie udało się odczytać \(HTTP 404\)$/);
+});
+
+test('mail block with a mistake is refused with a clear reason', () => {
+  const site = (mail) => ({ baseUrl: 'https://example.test', type: 'pages', mail, scenarios: [{ label: 'PL', pages: [{ path: '/' }] }] });
+  assert.throws(() => normalizeSite('x', site({})), /mail\.tokenEnv/);
+  assert.throws(() => normalizeSite('x', site({ tokenEnv: 'the-token-itself' })), /mail\.tokenEnv/);
+  assert.throws(() => normalizeSite('x', site({ tokenEnv: 'T', statusPath: 'wp-json/x' })), /mail\.statusPath/);
+  assert.throws(() => normalizeSite('x', site({ tokenEnv: 'T', queueAlarmMinutes: 0 })), /mail\.queueAlarmMinutes/);
+  assert.equal(normalizeSite('x', site({ tokenEnv: 'KALMED_MONITOR_MAIL_TOKEN_X' })).mail.tokenEnv, 'KALMED_MONITOR_MAIL_TOKEN_X');
 });
