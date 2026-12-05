@@ -30,9 +30,11 @@ Napisana 2026-12-05 w sesji projektu apteki (sesja 4 planu B3) z modułu „Cach
 
 **Produkcja sklepu (2026-12-05, 12:48 UTC, za zgodą właściciela):** pliki wgrane i identyczne z repozytorium (`36fef38`); wtyczka włączyła się przy pierwszym wejściu na stronę i wyczyściła całość. Dowód z zewnątrz (same GET): strona kontrolna z `x-proxy-cache: HIT` dała po włączeniu `MISS`, potem znów `HIT` i tak zostało (brak powtórnych czyszczeń); kopia strony produktu w WP-Optimize z 07:05 została odtworzona o 12:48. Czyli czyszczenie całej witryny przez prawdziwe gniazdo Site Tools działa (ścieżka `/(.*)` obejmuje adres z parametrem), a integracja z prawdziwym WP-Optimize czyści jego cache przy czyszczeniu całości. Strony sklepu 200 bez błędów PHP.
 
+**Relacja właściciela z panelu sklepu (2026-12-05, ok. 13:00 UTC):** dziennik po włączeniu – „Dynamic Cache: wyczyszczony; WP-Optimize: wyczyszczony”; po „Wyczyść ten adres” – „Dynamic Cache: wyczyszczony”, czyli czyszczenie pojedynczej ścieżki przez prawdziwe gniazdo Site Tools jest przyjmowane. Właściciel wyłączył tego dnia wtyczkę WP-Optimize w sklepie; integracja z nią stoi tam odtąd bezczynnie.
+
 **Nie sprawdzone:**
 
-1. Prawdziwy serwer SiteGround: czyszczenie **pojedynczej** ścieżki przez gniazdo Site Tools i czas zlecenia (wymaga kliknięcia właściciela w panelu albo prawdziwego zamówienia; agent nie ma logowania do panelu produkcji).
+1. Prawdziwy serwer SiteGround: czas zlecenia i to, czy czyszczenie pojedynczej ścieżki faktycznie usuwa stronę z cache (jest tylko odpowiedź „wyczyszczony”; kontrola nagłówkami przed i po nie była robiona).
 2. Prawdziwy WP-Optimize przy czyszczeniu celowanym (jednego wpisu albo adresu): nazwy funkcji potwierdzone w jego kodzie 4.7.1, wywołania sprawdzone tylko na atrapie.
 3. Witryna bez WooCommerce i bez WPML (kalmed.co.uk): scenariusze rdzenia przeszły tylko w sklepie.
 4. Prawdziwy edytor, szybka edycja, edycja zbiorcza i import w przeglądarce; zamówienie złożone w przeglądarce.
