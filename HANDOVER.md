@@ -37,7 +37,7 @@ Napisana 2026-12-05 w sesji projektu apteki (sesja 7 planu B4), przed przełącz
 5. Ekran w przeglądarce okiem (sprawdzony tylko kod HTML).
 6. Wiadomości z załącznikami w kolejce: scenariusze kolejki używają wiadomości bez załączników.
 
-**Dla sesji kalmed.co.uk:** kopia lokalna tej witryny działa przez dowiązanie już na kodzie 0.2.0; produkcja zostaje na 0.1.0 do własnego testu i zgody właściciela. Na serwer idzie dziesięć plików zamiast ośmiu. Notatka: `C:\Projects\kalmed.co.uk\NOTE_FROM_APTEKA_SESSION_mail-plugin-0.2.0.md`.
+**Dla sesji kalmed.co.uk:** kopia lokalna tej witryny działa przez dowiązanie już na kodzie 0.2.0; produkcja zostaje na 0.1.0 do własnego testu i zgody właściciela. Na serwer idzie dziesięć plików zamiast ośmiu. Osobnej notatki `NOTE_FROM_APTEKA_SESSION_…` w katalogu kalmed.co.uk sesja apteki nie napisała (w cudzym projekcie pisze tylko na polecenie właściciela); wszystko, co potrzebne, jest w tej części i w `CHANGELOG.md` wtyczki.
 
 **Monitor:** odczyt adresu stanu i wiersz „Poczta” w raporcie porannym – zob. część „Monitor” niżej i `monitor/README.md`.
 
