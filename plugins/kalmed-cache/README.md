@@ -122,7 +122,7 @@ Scenariusze działają tylko na kopii lokalnej (adres `localhost`), przywracają
 
 ## Ograniczenia wersji 1.0.0
 
-- Nie sprawdzona na prawdziwym serwerze SiteGround: czyszczenie pojedynczej ścieżki przez gniazdo, to, czy `(.*)` obejmuje adresy z parametrami, i czas jednego zlecenia. Wtyczka SiteGround wysyła tą drogą tylko całą witrynę i pojedyncze adresy; dlatego jest wyłącznik `kalmed_cache_targeted`.
+- Na prawdziwym serwerze SiteGround (sklep, od 2026-12-05) potwierdzone jest czyszczenie całej witryny. Nie sprawdzone: czyszczenie pojedynczej ścieżki przez gniazdo i czas jednego zlecenia. Wtyczka SiteGround wysyła tą drogą tylko całą witrynę i pojedyncze adresy; dlatego jest wyłącznik `kalmed_cache_targeted`.
 - Zmian zapisanych samym `update_post_meta()` albo SQL wtyczka nie widzi.
 - Zapis więcej niż 40 adresów w jednym żądaniu (na witrynie w dwóch językach to ponad 20 produktów) kończy się czyszczeniem całej witryny (celowo).
 - Integracja z WP-Optimize sprawdzona tylko na atrapie; nazwy jego funkcji odczytane z kodu WP-Optimize 4.7.1.

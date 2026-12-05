@@ -7,7 +7,7 @@ Czytaj w całości na początku pracy nad wspólną wtyczką, zaraz po `AI_CONTE
 | Wtyczka | Wersja w repozytorium | kalmed.co.uk lokalnie | kalmed.co.uk produkcja | Apteka |
 |---|---|---|---|---|
 | KAL-Med Mail | 0.1.0 | dowiązana i włączona, bez ustawień (poczta idzie do Mailpita) | wgrana 2026-12-01 (osiem plików, bez `tests/`), **włączona, wysyłka przez Microsoft 365 działa od 2026-12-01 wieczorem** (nadawca `reception@kalmed.co.uk`) | nie podpięta (WP Mail SMTP Pro zostaje do decyzji właściciela; kroki: notatka `NOTE_FROM_KALMED_SESSION_mail-plugin-ready.md` w projekcie apteki) |
-| KAL-Med Cache | 1.0.0 (2026-12-05) | nie podpięta; ma jeszcze dwa własne moduły cache (wymiana: zob. „KAL-Med Cache 1.0.0”) | – | lokalnie dowiązana i włączona, scenariusze przechodzą; **na produkcji jeszcze nie ma** (wdrożenie = sesja 5 planu B3 w pliku przekazania apteki, po zgodzie właściciela) |
+| KAL-Med Cache | 1.0.0 (2026-12-05) | nie podpięta; ma jeszcze dwa własne moduły cache (wymiana: zob. „KAL-Med Cache 1.0.0”) | – | lokalnie dowiązana i włączona, scenariusze przechodzą; **na produkcji 1.0.0 od 2026-12-05, 12:48 UTC** (siedem plików, bez `tests/`; włączona kodem sklepu; znacznik Git `kalmed-cache-1.0.0`) |
 
 ## KAL-Med Cache 1.0.0 (2026-12-05)
 
@@ -28,10 +28,12 @@ Napisana 2026-12-05 w sesji projektu apteki (sesja 4 planu B3) z modułu „Cach
 - Wykrywanie wdrożenia: zmiana daty pliku wtyczki sklepu, motywu potomnego i pliku tej wtyczki (przez dowiązanie) czyści całość przy pierwszym żądaniu, drugie żądanie nic nie czyści, plik z `tests/` nie jest obserwowany.
 - Awarie: błąd czyszczenia celowanego → czyszczenie całej witryny bez alarmu; wszystko odrzucane albo brak połączenia → „NIE wyczyszczony”, przerwa 2 minuty; wyłącznik `kalmed_cache_targeted` działa.
 
+**Produkcja sklepu (2026-12-05, 12:48 UTC, za zgodą właściciela):** pliki wgrane i identyczne z repozytorium (`36fef38`); wtyczka włączyła się przy pierwszym wejściu na stronę i wyczyściła całość. Dowód z zewnątrz (same GET): strona kontrolna z `x-proxy-cache: HIT` dała po włączeniu `MISS`, potem znów `HIT` i tak zostało (brak powtórnych czyszczeń); kopia strony produktu w WP-Optimize z 07:05 została odtworzona o 12:48. Czyli czyszczenie całej witryny przez prawdziwe gniazdo Site Tools działa (ścieżka `/(.*)` obejmuje adres z parametrem), a integracja z prawdziwym WP-Optimize czyści jego cache przy czyszczeniu całości. Strony sklepu 200 bez błędów PHP.
+
 **Nie sprawdzone:**
 
-1. Prawdziwy serwer SiteGround: czyszczenie pojedynczej ścieżki przez gniazdo Site Tools, zasięg `(.*)` dla adresów z parametrami, czas zlecenia.
-2. Prawdziwy WP-Optimize (lokalnie jest wyłączony): nazwy funkcji potwierdzone w jego kodzie 4.7.1, wywołania sprawdzone tylko na atrapie.
+1. Prawdziwy serwer SiteGround: czyszczenie **pojedynczej** ścieżki przez gniazdo Site Tools i czas zlecenia (wymaga kliknięcia właściciela w panelu albo prawdziwego zamówienia; agent nie ma logowania do panelu produkcji).
+2. Prawdziwy WP-Optimize przy czyszczeniu celowanym (jednego wpisu albo adresu): nazwy funkcji potwierdzone w jego kodzie 4.7.1, wywołania sprawdzone tylko na atrapie.
 3. Witryna bez WooCommerce i bez WPML (kalmed.co.uk): scenariusze rdzenia przeszły tylko w sklepie.
 4. Prawdziwy edytor, szybka edycja, edycja zbiorcza i import w przeglądarce; zamówienie złożone w przeglądarce.
 

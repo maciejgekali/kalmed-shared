@@ -5,7 +5,7 @@ Wspólne wtyczki WordPress dla stron KAL-Med: [kalmed.co.uk](https://kalmed.co.u
 | Wtyczka | Katalog | Stan |
 |---|---|---|
 | KAL-Med Mail (poczta przez Microsoft 365) | `plugins/kalmed-mail/` | 0.1.0, działa na produkcji kalmed.co.uk od 2026-12-01; w sklepie jeszcze nie podpięta |
-| KAL-Med Cache (czyszczenie cache stron serwera SiteGround) | `plugins/kalmed-cache/` | 1.0.0 z 2026-12-05, sprawdzona lokalnie w sklepie; na żadnej produkcji jeszcze nie ma |
+| KAL-Med Cache (czyszczenie cache stron serwera SiteGround) | `plugins/kalmed-cache/` | 1.0.0, działa na produkcji sklepu od 2026-12-05; kalmed.co.uk jeszcze nie podpięta |
 
 Poza wtyczkami leży tu **monitor ścieżki zakupu sklepu** (`monitor/`, od 2026-12-03): mały program Node.js, który jako gość przechodzi drogę od produktu do strony zamówienia i zgłasza awarię na Telegram. Jeszcze nigdzie nie zainstalowany. Opis: [monitor/README.md](monitor/README.md).
 
