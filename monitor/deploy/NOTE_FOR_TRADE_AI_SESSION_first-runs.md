@@ -24,3 +24,7 @@ Chromium moves its own processes into a transient scope of the user's systemd ma
 ## Where it stands
 
 The owner created a Telegram bot of the monitor's own and a fourth check in healthchecks.io; both are in `~/.config/kalmed-monitor/env` (mode 600). Two acceptance tests went through (a forced failure reached Telegram and went out as a failed heartbeat; the return to normal was reported). Passes start at minutes 5, 15, 25, 35, 45, 55 and end within four minutes. To pause the monitor as `kalmedmon`: `systemctl --user disable --now kalmed-monitor.timer`.
+
+Since 2026-12-05 the owner also gets a morning report on Telegram. It is sent by the regular pass at 09:05 UK time; nothing is started at the full hour for it.
+
+The owner read your advice to move the monitor to a server of its own and answered on 2026-12-05: no, the monitor stays on this machine.

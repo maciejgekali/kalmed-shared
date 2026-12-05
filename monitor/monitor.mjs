@@ -32,6 +32,10 @@ const DEFAULT_SETTINGS = {
   // timer kills a pass after a fixed time, set this lower than that time by the seconds the alarm
   // and the heartbeat need, so that a slow site ends in a report and not in a killed program.
   passBudgetSeconds: null,
+  // Morning report: { "time": "09:00", "timeZone": "Europe/London" } sends one Telegram message a
+  // day, from the first pass at or after that time, saying for every site whether anything went
+  // wrong since the previous report. null = no report. No extra pass is run for it.
+  dailyReport: null,
 };
 
 // A check is not started with less than this left of the pass budget.
@@ -48,6 +52,7 @@ const LOOK_WORDING = {
 export function normalizeSite(id, raw) {
   const site = { allowHosts: [], ...raw, id };
   site.name = site.name || id;
+  if (id.startsWith('_')) throw new Error(`site ${id}: a site file may not start with "_" (kept for the monitor's own state)`);
   if (!/^https?:\/\/[^/]+$/.test(site.baseUrl || '')) throw new Error(`site ${id}: baseUrl must look like https://host (no trailing slash)`);
   const mod = SCENARIOS[site.type];
   if (!mod) throw new Error(`site ${id}: unknown type "${site.type}" (known: ${Object.keys(SCENARIOS).join(', ')})`);
@@ -279,6 +284,37 @@ function clock(settings, ms) {
   return new Intl.DateTimeFormat('pl-PL', { timeZone: settings.timeZone, day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }).format(new Date(ms));
 }
 
+// The calendar day and the time of day in a time zone: { day: '2026-12-05', time: '09:05', label: '05.12, 09:05' }.
+function localTime(timeZone, ms) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', {
+    timeZone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).formatToParts(new Date(ms)).map((x) => [x.type, x.value]));
+  return { day: `${p.year}-${p.month}-${p.day}`, time: `${p.hour}:${p.minute}`, label: `${p.day}.${p.month}, ${p.hour}:${p.minute}` };
+}
+
+const NO_STATS = { passes: 0, failed: 0, incidents: 0, unchecked: 0 };
+
+// The monitor's own state, next to the per-site files: the day of the last morning report and the
+// number of passes since then that saw nothing at all (no browser, no internet).
+const ownStateFile = (stateDir) => join(stateDir, '_monitor.json');
+function readOwnState(stateDir) {
+  try { return { blind: 0, ...JSON.parse(readFileSync(ownStateFile(stateDir), 'utf8')) }; } catch { return { blind: 0 }; }
+}
+function noteBlindPass(stateDir) {
+  try { const own = readOwnState(stateDir); writeState(ownStateFile(stateDir), { ...own, blind: own.blind + 1 }); } catch { /* counting must never stop a pass */ }
+}
+
+// One line of the morning report for one site.
+function reportLine(site, state, timeZone) {
+  const s = { ...NO_STATS, ...state.stats };
+  const host = new URL(site.baseUrl).host;
+  const partial = s.unchecked ? `; niepełnych sprawdzeń: ${s.unchecked}` : '';
+  if (state.down) return { level: 2, text: `${host} – AWARIA trwa od ${localTime(timeZone, state.since).label}; nieudanych sprawdzeń: ${s.failed} z ${s.passes}${partial}` };
+  if (s.failed || s.incidents) return { level: 1, text: `${host} – teraz działa; od poprzedniego raportu awarii: ${s.incidents}, nieudanych sprawdzeń: ${s.failed} z ${s.passes}${partial}` };
+  if (s.unchecked) return { level: 1, text: `${host} – błędów nie było, ale nie wszystko dało się sprawdzić; niepełnych sprawdzeń: ${s.unchecked} z ${s.passes}` };
+  return { level: 0, text: `${host} – żadnych błędów (sprawdzeń: ${s.passes})` };
+}
+
 function minutes(ms) {
   const m = Math.max(1, Math.round(ms / 60000));
   return m < 120 ? `${m} min` : `${Math.floor(m / 60)} godz. ${m % 60} min`;
@@ -322,13 +358,16 @@ async function ping(env, failed, body) {
 // One full pass over all sites. Returns the exit code: 0 = every site works, 1 = a confirmed failure
 // and the owner was told, 2 = the monitor could not do its job (no browser, no internet, an alert
 // could not be delivered, or the pass ran out of its time budget before every check was done).
-export async function runMonitor({ settings: rawSettings = {}, sites, env = {}, stateDir, artifactsDir, dryRun = false, headed = false, log = console.log, launch = defaultLaunch }) {
+// `clock`: the source of the current time for alarms, reminders and the morning report (tests set it).
+export async function runMonitor({ settings: rawSettings = {}, sites, env = {}, stateDir, artifactsDir, dryRun = false, headed = false, log = console.log, launch = defaultLaunch, clock: now = () => Date.now() }) {
   const settings = { ...DEFAULT_SETTINGS, ...rawSettings };
-  const now = () => Date.now();
+  const daily = settings.dailyReport;
+  if (daily && !/^([01]\d|2[0-3]):[0-5]\d$/.test(daily.time || '')) throw new Error('settings: dailyReport.time must look like "09:00"');
   const stamp = () => new Date().toISOString().replace(/\.\d+Z$/, 'Z');
   const secretHeader = env.KALMED_MONITOR_HEADER_SECRET || '';
   const flat = (rs) => rs.map((r) => `${sites.find((s) => s.id === r.siteId).name} ${r.label}: krok „${r.step}” – ${r.reason}`).join(' | ');
-  const deadline = settings.passBudgetSeconds ? now() + settings.passBudgetSeconds * 1000 : null;
+  // The budget runs on the real clock, like the browser it limits.
+  const deadline = settings.passBudgetSeconds ? Date.now() + settings.passBudgetSeconds * 1000 : null;
   const batch = (pairs) => runBatch({ launch, settings, pairs, secretHeader, artifactsDir, headed, deadline });
   // Not checked for lack of time: neither a working nor a broken site.
   const unchecked = (r) => !r.ok && r.kind === 'budget';
@@ -339,7 +378,7 @@ export async function runMonitor({ settings: rawSettings = {}, sites, env = {}, 
     results = await batch(sites.flatMap((site) => site.scenarios.map((sc) => [site, sc])));
     const failed = results.filter(broken);
     const retryMs = settings.retryDelaySeconds * 1000;
-    if (failed.length && deadline !== null && deadline - now() < retryMs + MIN_CHECK_MS) {
+    if (failed.length && deadline !== null && deadline - Date.now() < retryMs + MIN_CHECK_MS) {
       // No time for the second look: the failure stands as seen once, and the alarm says so.
       log(`${stamp()} pierwsza próba nieudana: ${flat(failed)}; na powtórkę ${OUT_OF_TIME}`);
     } else if (failed.length) {
@@ -360,6 +399,7 @@ export async function runMonitor({ settings: rawSettings = {}, sites, env = {}, 
     const why = String(err?.message || err).split('\n')[0].slice(0, 200);
     const beat = dryRun ? 'pominięty (tryb próbny)' : await ping(env, true, `monitor nie uruchomił przeglądarki: ${why}`);
     log(`${stamp()} MONITOR NIE URUCHOMIŁ PRZEGLĄDARKI: ${why} | sygnał życia: ${beat}`);
+    noteBlindPass(stateDir);
     return 2;
   }
 
@@ -369,18 +409,26 @@ export async function runMonitor({ settings: rawSettings = {}, sites, env = {}, 
     // The machine itself is offline: say nothing about the sites and send no heartbeat,
     // so that the dead-man's switch raises the alarm.
     log(`${stamp()} MONITOR BEZ INTERNETU: ${flat(allFailed)}; sygnał życia wstrzymany`);
+    noteBlindPass(stateDir);
     return 2;
   }
 
   let undelivered = false;
   const summaries = [];
   const reports = [];
+  const kept = [];
   for (const site of sites) {
     const w = SCENARIOS[site.type].wording;
     const siteResults = results.filter((r) => r.siteId === site.id);
     const failed = siteResults.filter(broken);
     const stateFile = join(stateDir, `${site.id}.json`);
     const state = readState(stateFile);
+    // Counted for the morning report, since the previous one.
+    state.stats = { ...NO_STATS, ...state.stats };
+    state.stats.passes += 1;
+    if (failed.length) state.stats.failed += 1;
+    else if (siteResults.some(unchecked)) state.stats.unchecked += 1;
+    if (failed.length && !state.down) state.stats.incidents += 1;
     const before = { ...state };
     let message = null;
     if (failed.length) {
@@ -417,7 +465,9 @@ export async function runMonitor({ settings: rawSettings = {}, sites, env = {}, 
     }
     // An undelivered message is sent again on the next pass: a lost alarm goes out as a reminder
     // (lastAlertAt stays empty), a lost "works again" message because the old state is kept.
-    writeState(stateFile, delivery.sent || state.down ? state : before);
+    const written = delivery.sent || state.down ? state : before;
+    writeState(stateFile, written);
+    kept.push({ site, stateFile, state: written });
     if (!delivery.sent) undelivered = true;
 
     const summary = `${site.name}: ${siteResults.map((r) => (r.ok ? `${r.label} OK ${(r.ms / 1000).toFixed(1)} s${r.fewestRules === null ? '' : `, najmniej reguł CSS na stronie: ${r.fewestRules}`}` : `${r.label} ${unchecked(r) ? 'NIE SPRAWDZONO' : 'BŁĄD'} [${r.step}] ${r.reason}`)).join(' | ')}`;
@@ -429,10 +479,32 @@ export async function runMonitor({ settings: rawSettings = {}, sites, env = {}, 
     reports.push(`${summary}${scriptErrors ? ` | błędy skryptów na stronach: ${scriptErrors}` : ''}${foreign.length ? ` | arkusze stylów z innych adresów, niesprawdzane: ${foreign.join(', ')}` : ''}${shots.length ? ` | zrzut ekranu: ${shots.join(', ')}` : ''}${message && !dryRun ? ` | Telegram: ${delivery.sent ? 'wysłano' : `NIE WYSŁANO – ${delivery.why}`}` : ''}`);
   }
 
+  // Morning report: once a day, from the first pass at or after the set time. Skipped while Telegram
+  // refuses messages (it stays due and goes out with a later pass, the counts kept).
+  let reportNote = '';
+  if (daily && !undelivered) {
+    const timeZone = daily.timeZone || settings.timeZone;
+    const local = localTime(timeZone, now());
+    const own = readOwnState(stateDir);
+    if (local.time >= daily.time && own.reportDay !== local.day) {
+      const rows = kept.map((k) => reportLine(k.site, k.state, timeZone));
+      const level = Math.max(own.blind ? 1 : 0, ...rows.map((r) => r.level));
+      const text = `${['🟢', '🟡', '🔴'][level]} Raport poranny ${local.label}\n${rows.map((r) => r.text).join('\n')}${own.blind ? `\nMonitor: przejść bez wyniku (brak przeglądarki albo internetu): ${own.blind}` : ''}`;
+      let delivery = { sent: true };
+      if (dryRun) log(`${stamp()} RAPORT PORANNY (tryb próbny, nie wysłano):\n${text}`);
+      else delivery = await sendTelegram(settings, env, text);
+      if (delivery.sent) {
+        for (const k of kept) writeState(k.stateFile, { ...k.state, stats: { ...NO_STATS } });
+        writeState(ownStateFile(stateDir), { reportDay: local.day, blind: 0 });
+      } else undelivered = true;
+      reportNote = dryRun ? '' : ` | raport poranny: ${delivery.sent ? 'wysłano' : `NIE WYSŁANO – ${delivery.why}`}`;
+    }
+  }
+
   const anyFailed = allFailed.length > 0;
   // An incomplete pass goes out as a failed heartbeat: the monitor did not see everything it should.
   const beat = dryRun ? 'pominięty (tryb próbny)' : await ping(env, undelivered || incomplete || (anyFailed && settings.heartbeatFailWhenDown), `${incomplete ? `PRZEJŚCIE NIEPEŁNE: ${OUT_OF_TIME} (limit ${settings.passBudgetSeconds} s)\n` : ''}${summaries.join('\n')}`);
-  log(`${stamp()} ${anyFailed ? 'AWARIA' : incomplete ? 'PRZEJŚCIE NIEPEŁNE' : 'OK'}: ${reports.join(' || ')}${anyFailed && incomplete ? ' | przejście niepełne' : ''} | sygnał życia: ${beat}`);
+  log(`${stamp()} ${anyFailed ? 'AWARIA' : incomplete ? 'PRZEJŚCIE NIEPEŁNE' : 'OK'}: ${reports.join(' || ')}${anyFailed && incomplete ? ' | przejście niepełne' : ''}${reportNote} | sygnał życia: ${beat}`);
   if (undelivered || incomplete) return 2;
   return anyFailed ? 1 : 0;
 }

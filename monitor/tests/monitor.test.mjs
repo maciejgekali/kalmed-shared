@@ -138,8 +138,10 @@ function setup({ sites, settings = {}, env = {} } = {}) {
     logLines,
     stateDir: dir,
     artifactsDir: join(dir, 'failures'),
-    run(extra = {}) {
+    run(extra = {}, { clock, launch } = {}) {
       return runMonitor({
+        clock,
+        launch,
         settings: { stepTimeoutSeconds: 4, retryDelaySeconds: 0, reminderMinutes: 30, telegramApiBase: base, controlUrl: `${base}/control`, ...settings, ...extra },
         sites: sites || [shop()],
         env: { KALMED_MONITOR_TELEGRAM_TOKEN: TOKEN, KALMED_MONITOR_TELEGRAM_CHAT_ID: '42', KALMED_MONITOR_HEARTBEAT_URL: `${base}/hc/abc`, ...env },
@@ -364,6 +366,65 @@ test('failure with no time left for the second look: the alarm says it was seen 
   assert.equal(await t.run(), 1);
   assert.equal(fake.messages.length, 1);
   assert.match(fake.messages[0], /PL: krok „mini-koszyk” – strona błędu krytycznego WordPressa \(HTTP 500\)\nSprawdzone raz: na powtórkę zabrakło czasu w tym przejściu\./);
+});
+
+// --- Morning report: one message a day that says whether anything went wrong.
+
+const at = (iso) => ({ clock: () => Date.parse(iso) });
+const REPORT = { dailyReport: { time: '09:00', timeZone: 'UTC' } };
+
+test('morning report: one message a day, from the first pass at or after the set time', async () => {
+  const t = setup({ sites: [shop(onePL)], settings: REPORT });
+  assert.equal(await t.run({}, at('2026-12-05T08:55:20Z')), 0);
+  assert.deepEqual(fake.messages, [], 'nothing before the set time');
+
+  assert.equal(await t.run({}, at('2026-12-05T09:05:20Z')), 0);
+  assert.equal(fake.messages.length, 1);
+  assert.match(fake.messages[0], /^🟢 Raport poranny 05\.12, 09:05\n127\.0\.0\.1:\d+ – żadnych błędów \(sprawdzeń: 2\)$/);
+  assert.match(t.logLines.at(-1), /raport poranny: wysłano/);
+
+  assert.equal(await t.run({}, at('2026-12-05T09:15:20Z')), 0);
+  assert.equal(fake.messages.length, 1, 'one report a day');
+
+  assert.equal(await t.run({}, at('2026-12-06T09:05:20Z')), 0);
+  assert.match(fake.messages[1], /^🟢 Raport poranny 06\.12, 09:05\n127\.0\.0\.1:\d+ – żadnych błędów \(sprawdzeń: 2\)$/);
+});
+
+test('morning report after a failure that is over, and during a failure that lasts', async () => {
+  const t = setup({ sites: [shop(onePL)], settings: REPORT });
+  await t.run({}, at('2026-12-05T09:05:20Z'));
+  fake.mode = 'fatal';
+  assert.equal(await t.run({}, at('2026-12-05T12:05:20Z')), 1);
+  fake.mode = 'ok';
+  assert.equal(await t.run({}, at('2026-12-05T12:15:20Z')), 0);
+  fake.messages.length = 0;
+
+  assert.equal(await t.run({}, at('2026-12-06T09:05:20Z')), 0);
+  assert.match(fake.messages[0], /^🟡 Raport poranny 06\.12, 09:05\n127\.0\.0\.1:\d+ – teraz działa; od poprzedniego raportu awarii: 1, nieudanych sprawdzeń: 1 z 3$/);
+
+  fake.mode = 'fatal';
+  assert.equal(await t.run({}, at('2026-12-06T10:05:20Z')), 1);
+  assert.equal(await t.run({}, at('2026-12-07T09:05:20Z')), 1);
+  assert.match(fake.messages.at(-1), /^🔴 Raport poranny 07\.12, 09:05\n127\.0\.0\.1:\d+ – AWARIA trwa od 06\.12, 10:05; nieudanych sprawdzeń: 2 z 2$/);
+});
+
+test('morning report that Telegram refused goes out with the next pass, the counts kept', async () => {
+  const t = setup({ sites: [shop(onePL)], settings: REPORT });
+  fake.telegramStatus = 500;
+  assert.equal(await t.run({}, at('2026-12-05T09:05:20Z')), 2);
+  assert.deepEqual(fake.messages, []);
+  assert.deepEqual(fake.pings, ['/hc/abc/fail']);
+  fake.telegramStatus = 200;
+  assert.equal(await t.run({}, at('2026-12-05T09:15:20Z')), 0);
+  assert.match(fake.messages[0], /Raport poranny 05\.12, 09:15\n127\.0\.0\.1:\d+ – żadnych błędów \(sprawdzeń: 2\)$/);
+});
+
+test('morning report names the passes in which the monitor saw nothing', async () => {
+  const t = setup({ sites: [shop(onePL)], settings: REPORT });
+  assert.equal(await t.run({}, { ...at('2026-12-05T08:45:20Z'), launch: async () => { throw new Error('no browser'); } }), 2);
+  assert.equal(await t.run({}, at('2026-12-05T09:05:20Z')), 0);
+  assert.match(fake.messages[0], /^🟡 Raport poranny 05\.12, 09:05\n127\.0\.0\.1:\d+ – żadnych błędów \(sprawdzeń: 1\)\nMonitor: przejść bez wyniku \(brak przeglądarki albo internetu\): 1$/);
+  assert.throws(() => normalizeSite('_monitor', { baseUrl: 'https://example.test', type: 'pages', scenarios: [{ label: 'PL', pages: [{ path: '/' }] }] }), /may not start with "_"/);
 });
 
 test('site file with a mistake is refused with a clear reason', () => {

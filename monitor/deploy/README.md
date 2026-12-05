@@ -4,6 +4,8 @@ Monitor działa na maszynie właściciela, na której pracuje projekt Trade-AI (
 
 **Stan na 04.12.2026 (ok. 23:40 UTC):** maszyna jest przygotowana przez sesję Trade-AI. W katalogu `kalmedmon` są zainstalowane Node.js 24.23.0, kod monitora i przeglądarka (kroki 1–4 poniżej). Przejścia próbne na produkcyjnym sklepie (`--dry-run`, bez wysyłania czegokolwiek) przechodzą w obu językach, z włączoną piaskownicą; zapora nie zatrzymała monitora. **Zegar jest włączony od 04.12.2026, 23:54 UTC: monitor pilnuje sklepu co 10 minut.** Sekrety wpisane (bot `@KALMedHealthCheckBot`, sprawdzenie w healthchecks.io). Próby odbioru z prawdziwymi sekretami, 23:52–23:53 UTC: wymuszona awaria (niemożliwa reguła stylu w kopii pliku strony) → alarm wysłany na Telegram i sygnał życia „awaria”; powrót do normy → wiadomość „znów działa” i zwykły sygnał życia. Pierwsze przejście uruchomione przez zegar (23:55:00 UTC): poprawne, 23 s, sygnał życia wysłany. **Nie zrobiono trzeciej próby:** zatrzymany zegar → alarm z healthchecks.io (wymaga ok. 20 minut ciszy i potwierdzenia właściciela, że alarm przyszedł). Ustawień sprawdzenia w healthchecks.io (okres, zwłoka, kanał) agent nie widzi.
 
+**Raport poranny (od 05.12.2026, życzenie właściciela):** codziennie przy przejściu o 09:05 czasu brytyjskiego bot pisze, czy od poprzedniego raportu były błędy. Wysyła go zwykłe przejście z zegara; o pełnej godzinie nic się nie uruchamia (warunek Trade-AI). Godzina i strefa: `dailyReport` w `config/production/settings.json`. Dzień ostatniego raportu pamięta plik `~/kalmed-monitor/var/_monitor.json`.
+
 ## Pomiar z 04.12.2026 (maszyna docelowa, sklep produkcyjny, dwa języki)
 
 | Co | Wynik |
