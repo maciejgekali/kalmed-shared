@@ -32,6 +32,7 @@ final class Settings {
 		'secret_expires' => '', // Y-m-d, typed in by the owner; only used for the reminder.
 		'from_email'     => '',
 		'save_to_sent'   => false,
+		'retry_queue'    => false, // Keep a message that was not accepted and offer it again (see Queue).
 		'site_hash'      => '', // Which site address these settings were saved for.
 	];
 
@@ -184,6 +185,7 @@ final class Settings {
 		}
 
 		$new['save_to_sent'] = ! empty( $input['save_to_sent'] );
+		$new['retry_queue']  = ! empty( $input['retry_queue'] );
 		$new['enabled']      = ! empty( $input['enabled'] );
 		$new['site_hash']    = self::site_hash();
 
@@ -191,6 +193,11 @@ final class Settings {
 		update_option( self::OPTION, $new, false );
 		self::$cache = null;
 		delete_transient( Graph::TOKEN_TRANSIENT );
+		delete_transient( Queue::PAUSE );
+
+		if ( $new['enabled'] ) {
+			Health::ensure_scheduled();
+		}
 
 		return $errors;
 	}

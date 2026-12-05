@@ -8,12 +8,15 @@
 //   [revoke-token]  first request: the token is declared expired (401); the next token works
 //   [429-once]      first request: 429 with "Retry-After: 1"; the second one is accepted
 //   [500]           always 500
+//   [500-once]      first request: 500; the second one is accepted
+//   [400]           always 400 ErrorInvalidRequest (a message Graph will never take)
 //   [403]           always 403 ErrorAccessDenied
 // A mailbox other than the allowed one (second argument) is refused with 403, like an application
 // limited to one mailbox in Exchange Online.
 //
 //   GET  /__requests   everything recorded so far, as JSON
-//   POST /__reset      forget recorded requests (issued tokens stay valid)
+//   POST /__reset      forget recorded requests and the "…-once" subjects already seen (issued tokens stay valid)
+//   POST /__reset?keep=markers   forget recorded requests only
 
 const http = require('http');
 const crypto = require('crypto');
@@ -51,7 +54,9 @@ http
       }
       if (req.method === 'POST' && url.pathname === '/__reset') {
         requests = [];
-        seenMarkers = new Set();
+        if (url.searchParams.get('keep') !== 'markers') {
+          seenMarkers = new Set();
+        }
         return send(res, 200, { ok: true });
       }
 
@@ -140,6 +145,13 @@ http
         if (subject.includes('[429-once]') && !seenMarkers.has('429:' + subject)) {
           seenMarkers.add('429:' + subject);
           return finish(429, () => graphError(res, 429, 'ApplicationThrottled', 'Application is over its MailboxConcurrency limit.', { 'Retry-After': '1' }));
+        }
+        if (subject.includes('[500-once]') && !seenMarkers.has('500:' + subject)) {
+          seenMarkers.add('500:' + subject);
+          return finish(500, () => graphError(res, 500, 'generalException', 'An internal server error occurred.'));
+        }
+        if (subject.includes('[400]')) {
+          return finish(400, () => graphError(res, 400, 'ErrorInvalidRequest', 'The request is not valid.'));
         }
         if (subject.includes('[500]')) {
           return finish(500, () => graphError(res, 500, 'generalException', 'An internal server error occurred.'));

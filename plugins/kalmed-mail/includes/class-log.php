@@ -21,7 +21,12 @@ final class Log {
 	private const KEEP  = 50;
 
 	/**
-	 * @param array{ok:bool, recipients:int, domains:string[], bytes:int, ms:int, status:int, error:string} $entry
+	 * An entry is one of four things:
+	 *  - accepted by Microsoft 365 (ok), at once or from the retry queue (from_queue);
+	 *  - put in the retry queue after a failed attempt (queued): not delivered yet, not lost either;
+	 *  - lost: neither accepted nor queued, or given up on by the queue (from_queue).
+	 *
+	 * @param array{ok:bool, queued?:bool, from_queue?:bool, recipients:int, domains:string[], bytes:int, ms:int, status:int, error:string} $entry
 	 */
 	public static function add( array $entry ): void {
 		$entries = self::entries();
@@ -30,6 +35,8 @@ final class Log {
 			[
 				'time'       => time(),
 				'ok'         => (bool) $entry['ok'],
+				'queued'     => ! empty( $entry['queued'] ),
+				'from_queue' => ! empty( $entry['from_queue'] ),
 				'recipients' => (int) $entry['recipients'],
 				'domains'    => array_slice( array_values( array_unique( array_map( 'strval', $entry['domains'] ) ) ), 0, 5 ),
 				'bytes'      => (int) $entry['bytes'],
@@ -53,17 +60,27 @@ final class Log {
 		return self::entries()[0] ?? null;
 	}
 
-	/** @return array{sent:int, failed:int} Counts over the kept entries. */
+	/**
+	 * Counts over the kept entries. "failed" are lost messages; a message waiting in the retry
+	 * queue is counted as "queued" and appears again, as sent or failed, when its fate is known.
+	 *
+	 * @return array{sent:int, failed:int, queued:int, last_sent:?int, last_failed:?int}
+	 */
 	public static function counts(): array {
-		$failed = 0;
-		$all    = self::entries();
-		foreach ( $all as $entry ) {
-			if ( empty( $entry['ok'] ) ) {
-				++$failed;
+		$counts = [ 'sent' => 0, 'failed' => 0, 'queued' => 0, 'last_sent' => null, 'last_failed' => null ];
+		foreach ( self::entries() as $entry ) { // Newest first.
+			if ( ! empty( $entry['ok'] ) ) {
+				++$counts['sent'];
+				$counts['last_sent'] ??= (int) $entry['time'];
+			} elseif ( ! empty( $entry['queued'] ) ) {
+				++$counts['queued'];
+			} else {
+				++$counts['failed'];
+				$counts['last_failed'] ??= (int) $entry['time'];
 			}
 		}
 
-		return [ 'sent' => count( $all ) - $failed, 'failed' => $failed ];
+		return $counts;
 	}
 
 	public static function clear(): void {

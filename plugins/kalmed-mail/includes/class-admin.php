@@ -1,6 +1,7 @@
 <?php
 /**
- * The settings screen: connection data, a test message and the journal of the last messages.
+ * The settings screen: connection data, a test message, the retry queue and the self-check, the
+ * token of the status address, and the journal of the last messages.
  *
  * It sits under the site's "KAL-Med" menu when the site has one (kalmed.co.uk), otherwise under
  * "Ustawienia". A site can point it elsewhere with the "kalmed_mail_admin_parent" filter.
@@ -24,6 +25,9 @@ final class Admin {
 		add_action( 'admin_post_kalmed_mail_save', [ self::class, 'handle_save' ] );
 		add_action( 'admin_post_kalmed_mail_test', [ self::class, 'handle_test' ] );
 		add_action( 'admin_post_kalmed_mail_clear_log', [ self::class, 'handle_clear_log' ] );
+		add_action( 'admin_post_kalmed_mail_run_queue', [ self::class, 'handle_run_queue' ] );
+		add_action( 'admin_post_kalmed_mail_check', [ self::class, 'handle_check' ] );
+		add_action( 'admin_post_kalmed_mail_status_token', [ self::class, 'handle_status_token' ] );
 		add_action( 'admin_notices', [ self::class, 'notices' ] );
 		add_filter( 'kalmed_admin_modules', [ self::class, 'overview_row' ] );
 	}
@@ -77,7 +81,9 @@ final class Admin {
 			'title'       => 'KAL-Med Mail ' . VERSION,
 			'kind'        => 'Stałe (wspólna wtyczka)',
 			'description' => 'Wysyła pocztę strony (formularze, powiadomienia) przez Microsoft 365 z jednej skrzynki.',
-			'status'      => self::state() . ( $counts['sent'] + $counts['failed'] > 0 ? ' Ostatnie wiadomości: ' . $counts['sent'] . ' przyjętych, ' . $counts['failed'] . ' nieudanych.' : '' ),
+			'status'      => self::state()
+				. ( $counts['sent'] + $counts['failed'] > 0 ? ' Ostatnie wiadomości: ' . $counts['sent'] . ' przyjętych, ' . $counts['failed'] . ' nieudanych.' : '' )
+				. ( Queue::waiting()['count'] > 0 ? ' W kolejce ponowień: ' . Queue::waiting()['count'] . '.' : '' ),
 			'url'         => self::page_url(),
 		];
 
@@ -96,9 +102,20 @@ final class Admin {
 		if ( null !== $problem ) {
 			$messages[] = [ 'error', 'KAL-Med Mail: wysyłka przez Microsoft 365 jest włączona, ale nie działa. ' . $problem ];
 		} else {
-			$last = Log::last();
-			if ( null !== $last && empty( $last['ok'] ) ) {
+			$last    = Log::last();
+			$waiting = Queue::waiting();
+			$lost    = Queue::lost();
+			if ( null !== $last && empty( $last['ok'] ) && empty( $last['queued'] ) ) {
 				$messages[] = [ 'error', 'KAL-Med Mail: ostatnia wiadomość (' . wp_date( 'Y-m-d H:i', (int) $last['time'] ) . ') nie została wysłana. ' . (string) $last['error'] ];
+			} elseif ( $lost['last_24h'] > 0 ) {
+				$messages[] = [ 'error', 'KAL-Med Mail: w ostatnich 24 godzinach przepadło wiadomości: ' . $lost['last_24h'] . ' (ostatnia ' . wp_date( 'Y-m-d H:i', (int) $lost['last'] ) . '). Szczegóły w dzienniku.' ];
+			}
+			if ( $waiting['count'] > 0 ) {
+				$messages[] = [ 'warning', 'KAL-Med Mail: Microsoft 365 nie przyjął wiadomości i czekają one na ponowienie: ' . $waiting['count'] . ' (najstarsza od ' . wp_date( 'Y-m-d H:i', (int) $waiting['oldest'] ) . '). Wtyczka ponawia sama, najdłużej przez 24 godziny.' ];
+			}
+			$check = Health::last_check();
+			if ( null !== $check && false === $check['ok'] ) {
+				$messages[] = [ 'error', 'KAL-Med Mail: kontrola połączenia z Microsoft 365 (' . wp_date( 'Y-m-d H:i', $check['time'] ) . ') nie powiodła się. ' . $check['error'] ];
 			}
 		}
 
@@ -178,6 +195,48 @@ final class Admin {
 		self::guard( 'kalmed_mail_clear_log' );
 		Log::clear();
 		self::back( [ 'success', 'Dziennik wyczyszczony.' ] );
+	}
+
+	public static function handle_run_queue(): void {
+		self::guard( 'kalmed_mail_run_queue' );
+
+		$result = Queue::run();
+		if ( ! $result['ran'] ) {
+			self::back( $result['waiting'] > 0 ? [ 'warning', 'Kolejka jest właśnie wysyłana przez inne zadanie. Odśwież stronę za minutę.' ] : [ 'success', 'Kolejka jest pusta.' ] );
+		}
+
+		self::back(
+			[
+				$result['failed'] + $result['lost'] > 0 ? 'warning' : 'success',
+				'Kolejka: wysłane ' . $result['sent'] . ', nadal nieprzyjęte ' . $result['failed'] . ', utracone ' . $result['lost'] . ', czeka ' . $result['waiting'] . '.',
+			]
+		);
+	}
+
+	public static function handle_check(): void {
+		self::guard( 'kalmed_mail_check' );
+
+		$check = Health::check();
+		if ( null === $check['ok'] ) {
+			self::back( [ 'warning', 'Kontrola nie została wykonana: wysyłka przez Microsoft 365 jest wyłączona albo niepełna.' ] );
+		}
+
+		self::back(
+			$check['ok']
+				? [ 'success', 'Microsoft przyjął aplikację i wydał nowy token (' . number_format_i18n( $check['ms'] ) . ' ms). Żadna wiadomość nie została wysłana.' ]
+				: [ 'error', 'Kontrola nie powiodła się. ' . $check['error'] ]
+		);
+	}
+
+	public static function handle_status_token(): void {
+		self::guard( 'kalmed_mail_status_token' );
+
+		if ( ! empty( $_POST['kalmed_mail_remove_token'] ) ) {
+			Health::remove_token();
+			self::back( [ 'success', 'Token odczytu stanu usunięty. Monitor używający tego tokenu dostanie odmowę.' ] );
+		}
+
+		self::back( [ 'success', 'Nowy token odczytu stanu (pokazywany tylko teraz, skopiuj go do monitora): ' . Health::create_token() ] );
 	}
 
 	public static function render(): void {
@@ -263,6 +322,13 @@ final class Admin {
 						</td>
 					</tr>
 					<tr>
+						<th scope="row">Ponawianie</th>
+						<td>
+							<label><input type="checkbox" name="kalmed_mail[retry_queue]" value="1" <?php checked( ! empty( $settings['retry_queue'] ) ); ?>> Wiadomość, której Microsoft 365 nie przyjął, zachowaj i ponawiaj przez 24 godziny</label>
+							<p class="description">Wiadomość czeka w bazie danych tej strony, zaszyfrowana tym samym kluczem co hasło aplikacji. Pierwsze ponowienie po 2 minutach, kolejne coraz rzadziej, potem co godzinę. Dla nadawcy (sklepu, formularza) taka wiadomość liczy się jako wysłana. Bez tej opcji nieprzyjęta wiadomość przepada od razu, a formularz pokazuje błąd.</p>
+						</td>
+					</tr>
+					<tr>
 						<th scope="row">Wysyłka</th>
 						<td>
 							<label><input type="checkbox" name="kalmed_mail[enabled]" value="1" <?php checked( ! empty( $settings['enabled'] ) ); ?>> Wysyłaj pocztę przez Microsoft 365</label>
@@ -282,6 +348,83 @@ final class Admin {
 					<input type="email" class="regular-text" id="kalmed-mail-test-to" name="kalmed_mail_test_to" value="<?php echo esc_attr( wp_get_current_user()->user_email ); ?>" required>
 					<?php submit_button( 'Wyślij wiadomość próbną', 'secondary', 'submit', false ); ?>
 				</p>
+			</form>
+
+			<?php
+			$waiting = Queue::waiting();
+			$lost    = Queue::lost();
+			$check   = Health::last_check();
+			$run_at  = wp_next_scheduled( Queue::HOOK );
+			$when    = static fn( ?int $time ): string => $time ? wp_date( 'Y-m-d H:i', $time ) : '–';
+			?>
+			<h2>Kolejka ponowień i kontrola połączenia</h2>
+			<table class="widefat striped" style="max-width:1100px;">
+				<tbody>
+					<tr>
+						<th scope="row" style="width:260px;">Ponawianie</th>
+						<td><?php echo esc_html( Queue::enabled() ? 'włączone' : 'wyłączone' ); ?></td>
+					</tr>
+					<tr>
+						<th scope="row">Wiadomości czekające</th>
+						<td><?php echo esc_html( $waiting['count'] > 0 ? $waiting['count'] . ' (najstarsza od ' . $when( $waiting['oldest'] ) . '; następna próba ' . $when( false === $run_at ? null : (int) $run_at ) . ')' : '0' ); ?></td>
+					</tr>
+					<tr>
+						<th scope="row">Wiadomości utracone</th>
+						<td><?php echo esc_html( $lost['last_24h'] . ' w ostatnich 24 godzinach, ' . $lost['kept'] . ' w ostatnich 7 dniach' . ( $lost['last'] ? ' (ostatnia ' . $when( $lost['last'] ) . ')' : '' ) ); ?></td>
+					</tr>
+					<tr>
+						<th scope="row">Kontrola połączenia (co godzinę)</th>
+						<td>
+							<?php
+							if ( null === $check ) {
+								echo 'jeszcze nie wykonana';
+							} elseif ( null === $check['ok'] ) {
+								echo esc_html( $when( $check['time'] ) . ': pominięta, wysyłka jest wyłączona albo niepełna' );
+							} elseif ( $check['ok'] ) {
+								echo esc_html( $when( $check['time'] ) . ': Microsoft wydał token (' . number_format_i18n( $check['ms'] ) . ' ms)' );
+							} else {
+								echo '<strong style="color:#b32d2e;">' . esc_html( $when( $check['time'] ) . ': nieudana. ' . $check['error'] ) . '</strong>';
+							}
+							?>
+							<p class="description">Kontrola prosi Microsoft o nowy token aplikacji i nie wysyła żadnej wiadomości. Nie sprawdza prawa wysyłania ze skrzynki: to pokazuje dopiero prawdziwa wiadomość.</p>
+						</td>
+					</tr>
+				</tbody>
+			</table>
+			<div style="margin:10px 0;">
+				<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" style="display:inline-block;margin-right:8px;">
+					<input type="hidden" name="action" value="kalmed_mail_check">
+					<?php wp_nonce_field( 'kalmed_mail_check' ); ?>
+					<?php submit_button( 'Sprawdź połączenie teraz', 'secondary', 'submit', false ); ?>
+				</form>
+				<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" style="display:inline-block;">
+					<input type="hidden" name="action" value="kalmed_mail_run_queue">
+					<?php wp_nonce_field( 'kalmed_mail_run_queue' ); ?>
+					<?php submit_button( 'Wyślij kolejkę teraz', 'secondary', 'submit', false, $waiting['count'] > 0 ? [] : [ 'disabled' => 'disabled' ] ); ?>
+				</form>
+			</div>
+
+			<h2>Odczyt stanu przez monitor</h2>
+			<p>Zewnętrzny monitor może odczytać stan poczty (same liczby i godziny, bez adresów, tematów i treści) pod adresem <code><?php echo esc_html( Health::status_url() ); ?></code>, podając token w nagłówku <code>X-Kalmed-Mail-Token</code>.</p>
+			<p>
+				<strong>Token:</strong>
+				<?php
+				$token_created = Health::token_created();
+				$other_tokens  = count( Health::token_hashes() ) - ( null === $token_created ? 0 : 1 );
+				echo esc_html( null === $token_created ? 'nie utworzono na tym ekranie.' : 'utworzony ' . $when( $token_created ) . '. Strona przechowuje tylko jego skrót, więc nie da się go pokazać ponownie.' );
+				echo esc_html( $other_tokens > 0 ? ' Tokeny ustawione w kodzie strony albo w wp-config.php: ' . $other_tokens . '.' : '' );
+				echo esc_html( 0 === count( Health::token_hashes() ) ? ' Bez tokenu adres odpowiada „404”.' : '' );
+				?>
+			</p>
+			<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
+				<input type="hidden" name="action" value="kalmed_mail_status_token">
+				<?php wp_nonce_field( 'kalmed_mail_status_token' ); ?>
+				<?php submit_button( null === $token_created ? 'Utwórz token' : 'Utwórz nowy token (dotychczasowy przestanie działać)', 'secondary', 'submit', false ); ?>
+				<?php
+				if ( null !== $token_created ) {
+					submit_button( 'Usuń token', 'delete', 'kalmed_mail_remove_token', false );
+				}
+				?>
 			</form>
 
 			<h2>Dziennik (ostatnie <?php echo esc_html( (string) count( Log::entries() ) ); ?>)</h2>
@@ -304,7 +447,17 @@ final class Admin {
 						<?php foreach ( Log::entries() as $entry ) : ?>
 							<tr>
 								<td><?php echo esc_html( wp_date( 'Y-m-d H:i:s', (int) $entry['time'] ) ); ?></td>
-								<td><?php echo ! empty( $entry['ok'] ) ? 'przyjęta' : '<strong style="color:#b32d2e;">nieudana</strong>'; ?></td>
+								<td>
+									<?php
+									if ( ! empty( $entry['ok'] ) ) {
+										echo ! empty( $entry['from_queue'] ) ? 'przyjęta po ponowieniu' : 'przyjęta';
+									} elseif ( ! empty( $entry['queued'] ) ) {
+										echo '<strong style="color:#996800;">w kolejce ponowień</strong>';
+									} else {
+										echo '<strong style="color:#b32d2e;">' . ( ! empty( $entry['from_queue'] ) ? 'utracona po ponawianiu' : 'nieudana' ) . '</strong>';
+									}
+									?>
+								</td>
 								<td><?php echo esc_html( (int) $entry['recipients'] . ' (' . implode( ', ', (array) $entry['domains'] ) . ')' ); ?></td>
 								<td><?php echo esc_html( size_format( (int) $entry['bytes'], 1 ) ?: '–' ); ?></td>
 								<td><?php echo esc_html( number_format_i18n( (int) $entry['ms'] ) . ' ms' ); ?></td>

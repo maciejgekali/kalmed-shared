@@ -30,6 +30,10 @@ if ( ! class_exists( Transport::class ) ) {
 	require_once dirname( __DIR__ ) . '/kalmed-mail.php';
 }
 
+// Since 0.2.0 a message that fails is counted as lost and sending plans the hourly self-check.
+// Messages failed here on purpose are not real losses: both are undone at the end.
+$scenario_started   = time();
+$health_was_planned = false !== wp_next_scheduled( \Kalmed\Mail\Health::HOOK );
 $mock = rtrim( (string) ( getenv( 'KALMED_MAIL_MOCK' ) ?: 'http://127.0.0.1:8099' ), '/' );
 
 $state = [
@@ -266,6 +270,14 @@ $check( 'no subject, no body text, no full address', ! str_contains( $journal, '
 $check( 'recipient domains are kept', str_contains( $journal, 'kalmed.co.uk' ) && str_contains( $journal, 'example.com' ) );
 
 // Put the site back as it was.
+foreach ( (array) $GLOBALS['wpdb']->get_col( $GLOBALS['wpdb']->prepare( "SELECT option_name FROM {$GLOBALS['wpdb']->options} WHERE option_name LIKE %s", $GLOBALS['wpdb']->esc_like( \Kalmed\Mail\Queue::LOST_PREFIX ) . '%' ) ) as $scenario_marker ) {
+	if ( (int) substr( (string) $scenario_marker, strlen( \Kalmed\Mail\Queue::LOST_PREFIX ), 10 ) >= $scenario_started ) {
+		delete_option( (string) $scenario_marker );
+	}
+}
+if ( ! $health_was_planned ) {
+	wp_clear_scheduled_hook( \Kalmed\Mail\Health::HOOK );
+}
 delete_transient( Graph::TOKEN_TRANSIENT );
 if ( null === $saved_log ) {
 	delete_option( Log::OPTION );

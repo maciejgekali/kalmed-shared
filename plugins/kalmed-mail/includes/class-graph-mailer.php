@@ -25,7 +25,12 @@ final class Graph_Mailer extends Base_Mailer {
 	/**
 	 * Called by PHPMailer::send() after the message passed its own checks.
 	 *
-	 * @throws \PHPMailer\PHPMailer\Exception When the message was not accepted and exceptions are on (WordPress turns them on).
+	 * Returns true when Microsoft 365 accepted the message, and also when it did not but the
+	 * message was put in the retry queue: from then on delivering it is this plugin's job, and
+	 * the caller (a shop, a contact form) must not tell anybody that the message failed, or it
+	 * will be sent twice.
+	 *
+	 * @throws \PHPMailer\PHPMailer\Exception When the message was neither accepted nor queued and exceptions are on (WordPress turns them on).
 	 */
 	public function postSend() {
 		if ( Transport::MAILER !== $this->Mailer ) {
@@ -36,6 +41,7 @@ final class Graph_Mailer extends Base_Mailer {
 		$recipients = array_merge( $this->getToAddresses(), $this->getCcAddresses(), $this->getBccAddresses() );
 		$entry      = [
 			'ok'         => false,
+			'queued'     => false,
 			'recipients' => count( $recipients ),
 			'domains'    => array_map(
 				static fn( array $recipient ): string => strtolower( (string) substr( (string) strrchr( (string) $recipient[0], '@' ), 1 ) ),
@@ -47,20 +53,52 @@ final class Graph_Mailer extends Base_Mailer {
 			'error'      => '',
 		];
 
+		// The test message of the settings screen is never queued: its sender is waiting for the answer.
+		$queue   = Queue::enabled() && ! Transport::$force;
+		$save    = (bool) Settings::get( 'save_to_sent' );
+		$message = null;
+
 		try {
-			$entry['bytes']  = Graph::send_mail( $this->graph_message(), (bool) Settings::get( 'save_to_sent' ) );
-			$entry['ok']     = true;
-			$entry['status'] = 202;
+			$message = $this->graph_message();
+
+			// Microsoft 365 did not answer a moment ago: do not make this page request wait for the
+			// same time-out, queue the message at once. If that is impossible, try as usual.
+			if ( $queue && Queue::paused() ) {
+				$entry['bytes']  = Queue::add( $message, $save, $entry );
+				$entry['queued'] = $entry['bytes'] > 0;
+				$entry['error']  = $entry['queued'] ? 'Microsoft 365 nie odpowiadał przed chwilą, więc wiadomość od razu trafiła do kolejki ponowień.' : '';
+			}
+
+			if ( ! $entry['queued'] ) {
+				$entry['bytes']  = Graph::send_mail( $message, $save, ! $queue );
+				$entry['ok']     = true;
+				$entry['status'] = 202;
+				if ( $queue ) {
+					Queue::hurry();
+				}
+			}
 		} catch ( Graph_Error $error ) {
 			$entry['status'] = $error->status;
 			$entry['error']  = $error->getMessage();
+
+			if ( $queue && null !== $message && Queue::worth_retrying( $error ) ) {
+				if ( Queue::service_wide( $error ) ) {
+					Queue::pause();
+				}
+				$entry['bytes']  = Queue::add( $message, $save, $entry );
+				$entry['queued'] = $entry['bytes'] > 0;
+			}
 		}
 
 		$entry['ms'] = (int) round( ( microtime( true ) - $started ) * 1000 );
 		Log::add( $entry );
 
-		if ( $entry['ok'] ) {
+		if ( $entry['ok'] || $entry['queued'] ) {
 			return true;
+		}
+
+		if ( ! Transport::$force ) {
+			Queue::note_lost( (int) $entry['status'] );
 		}
 
 		$this->setError( $entry['error'] );
@@ -143,13 +181,13 @@ final class Graph_Mailer extends Base_Mailer {
 			} else {
 				$content = is_readable( (string) $attachment[0] ) ? file_get_contents( (string) $attachment[0] ) : false;
 				if ( false === $content ) {
-					throw new Graph_Error( 'Nie udało się odczytać pliku załącznika.' );
+					throw new Graph_Error( 'Nie udało się odczytać pliku załącznika.', 0, '', 'local' );
 				}
 			}
 
 			$total += strlen( $content );
 			if ( $total > self::MAX_ATTACHMENT_BYTES ) {
-				throw new Graph_Error( 'Załączniki są za duże: razem ponad 25 MB.' );
+				throw new Graph_Error( 'Załączniki są za duże: razem ponad 25 MB.', 0, '', 'local' );
 			}
 
 			$item = [

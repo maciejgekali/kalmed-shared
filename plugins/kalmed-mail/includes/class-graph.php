@@ -15,10 +15,17 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-/** A refusal or failure, with the HTTP status (0 = no answer at all) and a hint in Polish. */
+/**
+ * A refusal or failure, with the HTTP status (0 = no answer at all) and a hint in Polish.
+ *
+ * The stage says where it happened: 'token' (signing the application in), 'send' (handing the
+ * message over) or 'local' (the message could not even be prepared on this server). The retry
+ * queue needs it: a 400 from the sign-in service is a configuration problem that the owner can
+ * fix, a 400 for one message will be a 400 for ever.
+ */
 final class Graph_Error extends \RuntimeException {
 
-	public function __construct( string $message, public readonly int $status = 0, public readonly string $service_code = '' ) {
+	public function __construct( string $message, public readonly int $status = 0, public readonly string $service_code = '', public readonly string $stage = 'send' ) {
 		parent::__construct( $message );
 	}
 }
@@ -77,7 +84,7 @@ final class Graph {
 		);
 
 		if ( is_wp_error( $response ) ) {
-			throw new Graph_Error( 'Brak połączenia z logowaniem Microsoft: ' . $response->get_error_message() );
+			throw new Graph_Error( 'Brak połączenia z logowaniem Microsoft: ' . $response->get_error_message(), 0, '', 'token' );
 		}
 
 		$status = (int) wp_remote_retrieve_response_code( $response );
@@ -89,7 +96,7 @@ final class Graph {
 			// The description continues with trace identifiers on further lines; the first line says what happened.
 			$first_line = trim( (string) strtok( $description, "\r\n" ) );
 
-			throw new Graph_Error( self::token_hint( $first_line ) . ( '' !== $first_line ? ' [' . $first_line . ']' : " [HTTP $status]" ), $status, $code );
+			throw new Graph_Error( self::token_hint( $first_line ) . ( '' !== $first_line ? ' [' . $first_line . ']' : " [HTTP $status]" ), $status, $code, 'token' );
 		}
 
 		$token   = (string) $data['access_token'];
@@ -110,17 +117,20 @@ final class Graph {
 	 * One more attempt is made after: no answer, an expired token (401) and "try later" answers
 	 * (429, 503, 504). Anything else is final.
 	 *
+	 * With $patient false only the refused token gets a second attempt. The caller has the retry
+	 * queue behind it then, and a page request (a checkout) should not wait for a second time-out.
+	 *
 	 * @param array<string, mixed> $message A Microsoft Graph "message" resource.
 	 * @return int Size of the request in bytes.
 	 * @throws Graph_Error
 	 */
-	public static function send_mail( array $message, bool $save_to_sent ): int {
+	public static function send_mail( array $message, bool $save_to_sent, bool $patient = true ): int {
 		$body = wp_json_encode(
 			[ 'message' => $message, 'saveToSentItems' => $save_to_sent ],
 			JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE
 		);
 		if ( false === $body ) {
-			throw new Graph_Error( 'Nie udało się zapisać wiadomości w formacie JSON.' );
+			throw new Graph_Error( 'Nie udało się zapisać wiadomości w formacie JSON.', 0, '', 'local' );
 		}
 
 		$bytes = strlen( $body );
@@ -144,6 +154,9 @@ final class Graph {
 
 			if ( is_wp_error( $response ) ) {
 				$error = new Graph_Error( 'Brak odpowiedzi Microsoft Graph: ' . $response->get_error_message() );
+				if ( ! $patient ) {
+					break;
+				}
 				sleep( 1 );
 				continue;
 			}
@@ -166,7 +179,7 @@ final class Graph {
 				$fresh = true; // The cached token was refused: ask for a new one and try once more.
 				continue;
 			}
-			if ( in_array( $status, [ 429, 503, 504 ], true ) ) {
+			if ( $patient && in_array( $status, [ 429, 503, 504 ], true ) ) {
 				sleep( (int) max( 1, min( 5, (int) wp_remote_retrieve_header( $response, 'retry-after' ) ) ) );
 				continue;
 			}

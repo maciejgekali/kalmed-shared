@@ -11,9 +11,11 @@
  * When sending through Microsoft 365 is switched off or not fully configured, nothing is touched
  * and mail takes whatever route the site had before.
  *
- * A failed message is not re-sent by another route: wp_mail() returns false, "wp_mail_failed"
- * fires and the journal records the reason. A contact form then tells the visitor that the
- * message was not sent, which is better than a message that silently disappears.
+ * A failed message is not re-sent by another route. With the retry queue switched off (the
+ * default) wp_mail() returns false, "wp_mail_failed" fires and the journal records the reason; a
+ * contact form then tells the visitor that the message was not sent, which is better than a
+ * message that silently disappears. With the retry queue switched on, the message waits in the
+ * queue (see Queue) and wp_mail() returns true.
  */
 
 declare(strict_types=1);
@@ -50,6 +52,11 @@ final class Transport {
 	public static function prepare_mailer( mixed $pre ): mixed {
 		if ( null !== $pre || ! self::sending() ) {
 			return $pre;
+		}
+
+		// Whenever the site sends through Microsoft 365, the hourly self-check is kept planned.
+		if ( ! self::$force ) {
+			Health::ensure_scheduled();
 		}
 
 		global $phpmailer;

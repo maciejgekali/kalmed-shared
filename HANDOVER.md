@@ -6,8 +6,40 @@ Czytaj w całości na początku pracy nad wspólną wtyczką, zaraz po `AI_CONTE
 
 | Wtyczka | Wersja w repozytorium | kalmed.co.uk lokalnie | kalmed.co.uk produkcja | Apteka |
 |---|---|---|---|---|
-| KAL-Med Mail | 0.1.0 | dowiązana i włączona, bez ustawień (poczta idzie do Mailpita) | wgrana 2026-12-01 (osiem plików, bez `tests/`), **włączona, wysyłka przez Microsoft 365 działa od 2026-12-01 wieczorem** (nadawca `reception@kalmed.co.uk`) | nie podpięta (WP Mail SMTP Pro zostaje do decyzji właściciela; kroki: notatka `NOTE_FROM_KALMED_SESSION_mail-plugin-ready.md` w projekcie apteki) |
+| KAL-Med Mail | 0.2.0 (2026-12-05) | dowiązana i włączona, bez ustawień (poczta idzie do Mailpita); przez dowiązanie działa tam już kod 0.2.0, **niesprawdzony w tej witrynie** | **0.1.0**, wgrana 2026-12-01 (osiem plików, bez `tests/`), włączona, wysyłka przez Microsoft 365 działa od 2026-12-01 wieczorem (nadawca `reception@kalmed.co.uk`); 0.2.0 wdraża sesja kalmed.co.uk po własnym teście | lokalnie dowiązana i włączona od 2026-12-05, bez ustawień (wysyłka wyłączona), cztery zestawy testów przechodzą; **na produkcji sklepu jeszcze nie wgrana** (sklep wysyła przez WP Mail SMTP Pro; przełączenie w sesji 8 planu apteki, za zgodą właściciela) |
 | KAL-Med Cache | 1.0.0 (2026-12-05) | nie podpięta; ma jeszcze dwa własne moduły cache (wymiana: zob. „KAL-Med Cache 1.0.0”) | – | lokalnie dowiązana i włączona, scenariusze przechodzą; **na produkcji 1.0.0 od 2026-12-05, 12:48 UTC** (siedem plików, bez `tests/`; włączona kodem sklepu; znacznik Git `kalmed-cache-1.0.0`) |
+
+## KAL-Med Mail 0.2.0 (2026-12-05)
+
+Napisana 2026-12-05 w sesji projektu apteki (sesja 7 planu B4), przed przełączeniem sklepu z WP Mail SMTP Pro. Opis: `plugins/kalmed-mail/README.md` („Ponawianie”, „Kontrola połączenia i odczyt stanu”), lista zmian: `plugins/kalmed-mail/CHANGELOG.md`.
+
+**Ustalenia właściciela (2026-12-05, sesja apteki):**
+
+- Ponawianie: „zgoda” – nieudana wiadomość leży zaszyfrowana w bazie do czasu wysłania, najdłużej 24 godziny.
+- Alarm o niewysłanej poczcie przez monitor na maszynie, sprawdzenie co godzinę i osobny wiersz o poczcie w raporcie porannym: „Zgoda”; projekt agenta (adres stanu chroniony tokenem, kontrola co godzinę bez wysyłania wiadomości, monitor czyta adres przy każdym przejściu) zatwierdzony: „Tak”.
+- Sklep: kopie w „Wysłanych” skrzynki `info@apteka.kalmed.co.uk` – „TAK”.
+
+**Decyzje agenta w ramach tych ustaleń (właściciel ich osobno nie zatwierdzał):** ponawianie jest opcją strony, domyślnie wyłączoną, żeby kalmed.co.uk po aktualizacji zachowywało się jak dotąd; wiadomość w kolejce to dla `wp_mail()` wiadomość wysłana (`true`); rytm ponowień 2, 5, 15, 30, 60 minut i dalej co godzinę; granice kolejki (3 MB na wiadomość, 500 wiadomości); dwuminutowa przerwa po braku odpowiedzi Microsoftu; strona przechowuje tylko skrót tokenu odczytu stanu.
+
+**Sprawdzone lokalnie w sklepie (WordPress 7.x, WooCommerce 11.3.1, WPML 5.2.0, PHP 8.4, atrapa `tests/mock-microsoft.js`):**
+
+- `php -l` wszystkich plików wtyczki i testów.
+- `tests/scenarios.php` 49 z 49 (bez zmian zachowania przy wyłączonym ponawianiu); `tests/scenarios-queue.php` 76 z 76, trzy uruchomienia; `tests/coexistence-wp-mail-smtp.php` 17 z 17; `tests/woocommerce-emails.php` 28 z 28.
+- Ekran w panelu przez HTTP: bez ostrzeżeń PHP; „Sprawdź połączenie teraz”; token tworzony, pokazywany raz, usuwany; zapis opcji „Ponawianie”; odmowa bez tokenu formularza.
+- Adres stanu przez HTTP (Apache): 404 bez skonfigurowanego tokenu, 403 bez tokenu i ze złym, 200 z dobrym w obu nagłówkach, także pod `/en/`; nagłówek `Cache-Control: no-store`.
+
+**Nie sprawdzone:**
+
+1. Nowe części z prawdziwym Microsoft 365 (odpowiedzi 429 i 5xx prawdziwej usługi, czas braku odpowiedzi).
+2. WP-Cron na prawdziwym serwerze: przejście kolejki i kontrola były wywoływane bezpośrednio, nie przez harmonogram.
+3. Adres stanu za SiteGround: czy Dynamic Cache go nie zapamiętuje i czy zapora przepuszcza zapytanie monitora spoza przeglądarki.
+4. Witryna bez WooCommerce i z Polylangiem (kalmed.co.uk): żaden test 0.2.0 tam nie przeszedł.
+5. Ekran w przeglądarce okiem (sprawdzony tylko kod HTML).
+6. Wiadomości z załącznikami w kolejce: scenariusze kolejki używają wiadomości bez załączników.
+
+**Dla sesji kalmed.co.uk:** kopia lokalna tej witryny działa przez dowiązanie już na kodzie 0.2.0; produkcja zostaje na 0.1.0 do własnego testu i zgody właściciela. Na serwer idzie dziesięć plików zamiast ośmiu. Notatka: `C:\Projects\kalmed.co.uk\NOTE_FROM_APTEKA_SESSION_mail-plugin-0.2.0.md`.
+
+**Monitor:** odczyt adresu stanu i wiersz „Poczta” w raporcie porannym – zob. część „Monitor” niżej i `monitor/README.md`.
 
 ## KAL-Med Cache 1.0.0 (2026-12-05)
 
