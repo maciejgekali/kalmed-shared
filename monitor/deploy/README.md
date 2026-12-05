@@ -85,6 +85,8 @@ monitor/deploy/push-to-server.sh kalmedmon@178.32.38.238
 
 Skrypt wysyła tylko to, co jest zatwierdzone w Git (`HEAD`), podmienia cały katalog `~/kalmed-monitor/app`, nie rusza stanu ani sekretów i odmawia, gdy właśnie trwa przejście. Gdy zmienił się `package-lock.json`, wypisuje, że trzeba ponowić `npm ci` (i instalację przeglądarki, jeśli zmieniła się wersja Playwrighta).
 
+**Uwaga (05.12.2026):** sama zmiana numeru wersji pakietu też zmienia `package-lock.json`. Katalog `node_modules` wtedy nie przechodzi do nowego kodu i następne przejście nie miałoby pakietów. Dlatego: wysyłać tuż po zakończonym przejściu i od razu wykonać na maszynie `export TMPDIR=$HOME/tmp PATH=$HOME/node/bin:$PATH; cd ~/kalmed-monitor/app/monitor && npm ci --omit=dev` (przy wersji 2.2.0 trwało to ok. 2 sekund; przeglądarka w `~/.cache/ms-playwright` zostaje, dopóki wersja Playwrighta jest ta sama).
+
 ## Pierwsza instalacja (wszystkie kroki wykonane 04.12.2026)
 
 Wszystko jako `kalmedmon`, poza minutami 58–02. W każdej sesji najpierw: `export TMPDIR=$HOME/tmp PATH=$HOME/node/bin:$PATH; mkdir -p $TMPDIR`.
