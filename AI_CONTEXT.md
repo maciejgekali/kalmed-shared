@@ -8,7 +8,7 @@ Wspólne wtyczki WordPress dla kalmed.co.uk (`C:\Projects\kalmed.co.uk`) i sklep
 - **Zmienia sesja projektu, który jest akurat otwarty** (właściciel, 2026-12-01 wieczorem: „chcę, żeby zmieniała wspólną wtyczkę sesja projektu, który jest akurat otwarty – prowadzę reżim: jeden projekt / sesja w jednym momencie”). Sesja strony, sesja sklepu i sesja otwarta w tym repozytorium mają to samo prawo; notatka `NOTE_FROM_…` nie jest warunkiem zmiany.
 - Ta zasada zastępuje wcześniejszą („wspólną wtyczkę zmienia tylko sesja otwarta w jej własnym repozytorium”) i wyjątek z 2026-12-01 dla pierwszej wersji KAL-Med Mail.
 - Sesja, która zmienia wtyczkę z projektu strony albo sklepu: czyta najpierw ten plik i `HANDOVER.md`, sprawdza `git status` tego repozytorium (czy poprzednia sesja niczego nie zostawiła), commituje i wypycha zmiany **tutaj**, a w pliku przekazania własnego projektu zapisuje tylko, która wersja jest u niej wdrożona.
-- Notatki `NOTE_FROM_…` zostają sposobem przekazania wiadomości drugiemu projektowi (co się zmieniło, co trzeba u siebie sprawdzić).
+- Stan wspólnych narzędzi (która wersja jest gdzie, co sprawdzono, co czeka) zapisuje się tylko w `HANDOVER.md` tego repozytorium. Notatka `NOTE_FROM_…` w drugim projekcie zostaje sposobem przekazania wiadomości, ale jest krótkim wskazaniem na odpowiednią część `HANDOVER.md` (co się zmieniło i gdzie o tym przeczytać), nie kopią stanu: kopia starzeje się po pierwszej zmianie (zasada z 2026-12-07, zgoda właściciela w sesji sklepu).
 
 ## 2. Jedna wersja dla obu stron
 
@@ -21,6 +21,8 @@ Wspólne wtyczki WordPress dla kalmed.co.uk (`C:\Projects\kalmed.co.uk`) i sklep
 
 - Każda zmiana, która ma trafić na produkcję: nowy numer wersji w nagłówku wtyczki i w stałej `VERSION`, wpis w `CHANGELOG.md` wtyczki.
 - `HANDOVER.md` zapisuje, która wersja jest na której produkcji. To samo zapisuje plik przekazania projektu strony.
+- Każda wersja wdrożona na produkcję dostaje znacznik Git `<wtyczka>-<wersja>` na wdrożonym commicie (np. `kalmed-cache-1.0.0`), wypchnięty przez `git push origin <znacznik>`. Znacznika się nie przesuwa. Plik przekazania projektu strony zapisuje, który znacznik jest na jego produkcji.
+- Start sesji projektu strony porównuje kod na dysku ze znacznikiem swojej wersji wdrożonej, a nie numery wersji: `git diff --stat <znacznik> -- plugins/<wtyczka>` i `git status --short -- plugins/<wtyczka>`. Każda różnica poza dokumentami (`*.md`) i `tests/` znaczy, że kopia lokalna strony działa przez dowiązanie na kodzie, którego jej produkcja nie ma: zgłosić właścicielowi, przetestować u siebie przed jakimkolwiek wdrożeniem i nie wysyłać plików wspólnej wtyczki razem z własną poprawką strony (zasada z 2026-12-07, zgoda właściciela w sesji sklepu; powód: zmiana kodu bez podniesienia numeru wersji przeszłaby niezauważona).
 - Commit po każdym zakończonym etapie i `git push` (gałąź `main`). Nigdy force-push.
 - `origin` = `https://maciejgekali@github.com/maciejgekali/kalmed-shared.git`. Nazwa konta w adresie jest potrzebna: na komputerze są dwa konta GitHub i dzięki niej Git wybiera właściwe bez pytania.
 
