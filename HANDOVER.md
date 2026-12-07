@@ -11,7 +11,7 @@ Czytaj w całości na początku pracy nad wspólną wtyczką, zaraz po `AI_CONTE
 
 ## Przekazanie do sesji kalmed.co.uk (2026-12-07)
 
-**Decyzja właściciela z 2026-12-07 (sesja apteki):** monitor, KAL-Med Mail i KAL-Med Cache są po stronie sklepu skończone; teraz sesja projektu kalmed.co.uk ma pobrać nowe wersje, przetestować je u siebie i dostosować monitor do swojej strony. Termin wybiera właściciel.
+**Decyzja właściciela z 2026-12-07 (sesja apteki):** monitor, KAL-Med Mail i KAL-Med Cache są po stronie sklepu skończone; teraz sesja projektu kalmed.co.uk ma pobrać nowe wersje, przetestować je u siebie i dostosować monitor do swojej strony. Termin wybiera właściciel. Notatka dla tamtej sesji (napisana 2026-12-07 na polecenie właściciela): `C:\Projects\kalmed.co.uk\NOTE_FROM_APTEKA_SESSION_shared-tools-handover-2026-12-07.md`.
 
 | Co | Wersja w repozytorium | Sklep, produkcja | kalmed.co.uk | Notatka z krokami (katalog `C:\Projects\kalmed.co.uk`) |
 |---|---|---|---|---|
