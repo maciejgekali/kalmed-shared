@@ -3,6 +3,9 @@
   "baseUrl": "https://apteka.kalmed.co.uk",
   "type": "woocommerce-purchase",
   "allowHosts": [],
+  "mail": {
+    "tokenEnv": "KALMED_MONITOR_MAIL_TOKEN_APTEKA"
+  },
   "style": {
     "minRules": 1000,
     "checks": [
