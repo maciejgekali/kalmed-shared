@@ -87,7 +87,7 @@ Skrypt wysyła tylko to, co jest zatwierdzone w Git (`HEAD`), podmienia cały ka
 
 **Uwaga (05.12.2026):** sama zmiana numeru wersji pakietu też zmienia `package-lock.json`. Katalog `node_modules` wtedy nie przechodzi do nowego kodu i następne przejście nie miałoby pakietów. Dlatego: wysyłać tuż po zakończonym przejściu i od razu wykonać na maszynie `export TMPDIR=$HOME/tmp PATH=$HOME/node/bin:$PATH; cd ~/kalmed-monitor/app/monitor && npm ci --omit=dev` (przy wersji 2.2.0 trwało to ok. 2 sekund; przeglądarka w `~/.cache/ms-playwright` zostaje, dopóki wersja Playwrighta jest ta sama).
 
-**Wersja 2.3.0 (07.12.2026, wersja WordPressa):** numer wersji w `package-lock.json` się zmienił, więc po wysyłce trzeba wykonać `npm ci` jak wyżej. Od tej wersji monitor, dla stron z blokiem `wordpress`, pyta najwyżej raz na godzinę `api.wordpress.org` i (tylko o nagłówki) `downloads.wordpress.org` – zwykłe zapytania HTTPS wychodzące z maszyny, bez przeglądarki; z `localhost` nadal nic się nie łączy, minuty zegara i czas przejścia bez zmian. Wynik leży w `~/kalmed-monitor/var/_wordpress.json`.
+**Wersja 2.3.0 (07.12.2026, wersja WordPressa; na maszynie od 07.12.2026, 11:37 UTC, commit `5001127`, `npm ci` wykonane, pierwsze przejście 11:45 UTC poprawne):** numer wersji w `package-lock.json` się zmienił, więc po wysyłce trzeba wykonać `npm ci` jak wyżej. Od tej wersji monitor, dla stron z blokiem `wordpress`, pyta najwyżej raz na godzinę `api.wordpress.org` i (tylko o nagłówki) `downloads.wordpress.org` – zwykłe zapytania HTTPS wychodzące z maszyny, bez przeglądarki; z `localhost` nadal nic się nie łączy, minuty zegara i czas przejścia bez zmian. Wynik leży w `~/kalmed-monitor/var/_wordpress.json`.
 
 ## Pierwsza instalacja (wszystkie kroki wykonane 04.12.2026)
 
