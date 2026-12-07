@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { describeNavigationError, diagnose, shortUrl, StepFailure } from './lib/common.mjs';
 import { judgeMail, mailReportLine, NO_MAIL_STATS, readMailStatus, validateMail } from './lib/mail.mjs';
 import { inspectStyle, mergeStyle, validateStyle } from './lib/style.mjs';
+import { compareVersions, generatorVersion, judgeWordpress, readLatest, validateWordpress, wordpressReportLine } from './lib/wordpress.mjs';
 import * as pages from './scenarios/pages.mjs';
 import * as purchase from './scenarios/woocommerce-purchase.mjs';
 
@@ -41,6 +42,9 @@ const DEFAULT_SETTINGS = {
   // wait for one answer and the pause before the second try. Two tries fit in 23 seconds and run
   // beside the browser work, not after it.
   mailRead: { timeoutMs: 10000, retryDelayMs: 3000 },
+  // The newest WordPress version, for sites that have a "wordpress" block (lib/wordpress.mjs):
+  // overrides of WORDPRESS_DEFAULTS there, e.g. { "checkMinutes": 60 }.
+  wordpress: {},
 };
 
 // A check is not started with less than this left of the pass budget.
@@ -63,6 +67,7 @@ export function normalizeSite(id, raw) {
   if (!mod) throw new Error(`site ${id}: unknown type "${site.type}" (known: ${Object.keys(SCENARIOS).join(', ')})`);
   validateStyle(site.style, `site ${id}`);
   validateMail(site.mail, `site ${id}`);
+  validateWordpress(site.wordpress, `site ${id}`);
   if (!Array.isArray(site.scenarios) || site.scenarios.length === 0) throw new Error(`site ${id}: scenarios is empty`);
   for (const sc of site.scenarios) {
     if (!sc.label) throw new Error(`site ${id}: every scenario needs a label`);
@@ -115,6 +120,9 @@ async function runScenario({ browser, userAgent, settings, site, sc, secretHeade
   const styleFailures = [];
   const foreignStyleHosts = new Set();
   let fewestRules = null;
+  // The WordPress version the pages state, for a site with a "wordpress" block. A page that comes
+  // from a cache can state an older one than a page built just now, so the highest one counts.
+  let wordpress = null;
   const noteStyleFailure = (url, what) => { if (!styleFailures.some((f) => f.url === url)) styleFailures.push({ url, ...what }); };
 
   try {
@@ -170,6 +178,10 @@ async function runScenario({ browser, userAgent, settings, site, sc, secretHeade
         if (!res) throw new StepFailure('network', 'przeglądarka nie dostała odpowiedzi');
         await page.waitForLoadState('load', { timeout: Math.min(stepTimeoutMs, 15000) }).catch(() => {});
         const text = await page.content().catch(() => '');
+        if (site.wordpress) {
+          const stated = generatorVersion(text);
+          if (stated && (wordpress === null || compareVersions(stated, wordpress) > 0)) wordpress = stated;
+        }
         const d = diagnose({ status: res.status(), headers: res.headers(), text });
         if (d) throw new StepFailure(d.kind, d.reason);
         const landed = new URL(page.url()).host;
@@ -228,7 +240,7 @@ async function runScenario({ browser, userAgent, settings, site, sc, secretHeade
       });
       await Promise.race([visit, outOfTime]);
     }
-    return { label: sc.label, ok: true, ms: Date.now() - started, pageErrors, foreignStyleHosts: [...foreignStyleHosts], fewestRules };
+    return { label: sc.label, ok: true, ms: Date.now() - started, pageErrors, foreignStyleHosts: [...foreignStyleHosts], fewestRules, wordpress };
   } catch (err) {
     const failure = err instanceof StepFailure
       ? err
@@ -240,7 +252,7 @@ async function runScenario({ browser, userAgent, settings, site, sc, secretHeade
       screenshot = await page.screenshot({ path: file, timeout: 10000 }).then(() => file, () => null);
       pruneScreenshots(artifactsDir, settings.keepFailureScreenshots);
     }
-    return { label: sc.label, ok: false, step, kind: failure.kind, reason: failure.reason, ms: Date.now() - started, pageErrors, screenshot, foreignStyleHosts: [...foreignStyleHosts] };
+    return { label: sc.label, ok: false, step, kind: failure.kind, reason: failure.reason, ms: Date.now() - started, pageErrors, screenshot, foreignStyleHosts: [...foreignStyleHosts], wordpress };
   } finally {
     clearTimeout(budgetTimer);
     if (context) await context.close().catch(() => {});
@@ -274,6 +286,10 @@ async function hasInternet(settings) {
   } catch {
     return false;
   }
+}
+
+function readJson(file) {
+  try { return JSON.parse(readFileSync(file, 'utf8')); } catch { return {}; }
 }
 
 function readState(file) {
@@ -389,6 +405,12 @@ export async function runMonitor({ settings: rawSettings = {}, sites, env = {}, 
     ...DEFAULT_SETTINGS.mailRead,
     ...settings.mailRead,
   }).catch(() => ({ ok: false, why: 'błąd monitora przy odczycie' }))]));
+
+  // The newest WordPress version, when a site has a "wordpress" block: asked beside the browser
+  // work and at most once per settings.wordpress.checkMinutes; kept in <state-dir>/_wordpress.json.
+  const wpFile = join(stateDir, '_wordpress.json');
+  const wpCache = sites.some((s) => s.wordpress) ? readJson(wpFile) : null;
+  const wpRead = wpCache ? readLatest({ cache: wpCache, options: settings.wordpress, nowMs: now() }).catch(() => wpCache) : null;
 
   let results;
   try {
@@ -520,6 +542,33 @@ export async function runMonitor({ settings: rawSettings = {}, sites, env = {}, 
     mailNotes.push(`poczta ${k.site.name}: ${verdict.summary}${told}`);
   }
 
+  // WordPress of the sites that have a "wordpress" block: a new release that waits, a version that
+  // changed. News, not an alarm: it never fails the pass. Its state lives in the site's state
+  // file, under "wordpress".
+  const wpNotes = [];
+  const wpLatest = wpRead ? await wpRead : null;
+  if (wpLatest) {
+    try { writeState(wpFile, wpLatest); } catch { /* asked again with the next pass */ }
+    for (const k of kept) {
+      if (!k.site.wordpress) continue;
+      const seen = results.filter((r) => r.siteId === k.site.id).map((r) => r.wordpress).filter(Boolean).sort(compareVersions).at(-1) || null;
+      const verdict = judgeWordpress({ site: k.site, seen, cache: wpLatest, prev: k.state.wordpress, nowMs: now(), label: (ms) => clock(settings, ms) });
+      let told = '';
+      for (const m of verdict.messages) {
+        let delivery = { sent: true };
+        if (dryRun) log(`${stamp()} WIADOMOŚĆ (tryb próbny, nie wysłano):\n${m.text}`);
+        else delivery = await sendTelegram(settings, env, m.text);
+        // As with the mail: the state notes a message only once it was sent.
+        if (delivery.sent) m.delivered(verdict.state);
+        else undelivered = true;
+        if (!dryRun) told = ` | Telegram: ${delivery.sent ? 'wysłano' : `NIE WYSŁANO – ${delivery.why}`}`;
+      }
+      k.state = { ...k.state, wordpress: verdict.state };
+      writeState(k.stateFile, k.state);
+      wpNotes.push(`WordPress ${k.site.name}: ${verdict.summary}${told}`);
+    }
+  }
+
   // Morning report: once a day, from the first pass at or after the set time. Skipped while Telegram
   // refuses messages (it stays due and goes out with a later pass, the counts kept).
   let reportNote = '';
@@ -531,6 +580,7 @@ export async function runMonitor({ settings: rawSettings = {}, sites, env = {}, 
       const rows = kept.flatMap((k) => [
         reportLine(k.site, k.state, timeZone),
         ...(k.site.mail ? [mailReportLine(k.site, k.state.mail, (ms) => localTime(timeZone, ms).label)] : []),
+        ...(k.site.wordpress && wpLatest ? [wordpressReportLine({ site: k.site, state: k.state.wordpress, cache: wpLatest, options: settings.wordpress, nowMs: now(), label: (ms) => localTime(timeZone, ms).label })] : []),
       ]);
       const level = Math.max(own.blind ? 1 : 0, ...rows.map((r) => r.level));
       const text = `${['🟢', '🟡', '🔴'][level]} Raport poranny ${local.label}\n${rows.map((r) => r.text).join('\n')}${own.blind ? `\nMonitor: przejść bez wyniku (brak przeglądarki albo internetu): ${own.blind}` : ''}`;
@@ -538,7 +588,7 @@ export async function runMonitor({ settings: rawSettings = {}, sites, env = {}, 
       if (dryRun) log(`${stamp()} RAPORT PORANNY (tryb próbny, nie wysłano):\n${text}`);
       else delivery = await sendTelegram(settings, env, text);
       if (delivery.sent) {
-        for (const k of kept) writeState(k.stateFile, { ...k.state, stats: { ...NO_STATS }, ...(k.state.mail ? { mail: { ...k.state.mail, stats: { ...NO_MAIL_STATS } } } : {}) });
+        for (const k of kept) writeState(k.stateFile, { ...k.state, stats: { ...NO_STATS }, ...(k.state.mail ? { mail: { ...k.state.mail, stats: { ...NO_MAIL_STATS } } } : {}), ...(k.state.wordpress ? { wordpress: { ...k.state.wordpress, events: [] } } : {}) });
         writeState(ownStateFile(stateDir), { reportDay: local.day, blind: 0 });
       } else undelivered = true;
       reportNote = dryRun ? '' : ` | raport poranny: ${delivery.sent ? 'wysłano' : `NIE WYSŁANO – ${delivery.why}`}`;
@@ -548,8 +598,8 @@ export async function runMonitor({ settings: rawSettings = {}, sites, env = {}, 
   const anyFailed = allFailed.length > 0;
   // An incomplete pass goes out as a failed heartbeat: the monitor did not see everything it should.
   // A mail problem counts like a broken site: a failed heartbeat and exit code 1.
-  const beat = dryRun ? 'pominięty (tryb próbny)' : await ping(env, undelivered || incomplete || ((anyFailed || mailDown) && settings.heartbeatFailWhenDown), `${incomplete ? `PRZEJŚCIE NIEPEŁNE: ${OUT_OF_TIME} (limit ${settings.passBudgetSeconds} s)\n` : ''}${[...summaries, ...mailNotes].join('\n')}`);
-  log(`${stamp()} ${anyFailed ? 'AWARIA' : incomplete ? 'PRZEJŚCIE NIEPEŁNE' : mailDown ? 'KŁOPOT Z POCZTĄ' : 'OK'}: ${[...reports, ...mailNotes].join(' || ')}${anyFailed && incomplete ? ' | przejście niepełne' : ''}${reportNote} | sygnał życia: ${beat}`);
+  const beat = dryRun ? 'pominięty (tryb próbny)' : await ping(env, undelivered || incomplete || ((anyFailed || mailDown) && settings.heartbeatFailWhenDown), `${incomplete ? `PRZEJŚCIE NIEPEŁNE: ${OUT_OF_TIME} (limit ${settings.passBudgetSeconds} s)\n` : ''}${[...summaries, ...mailNotes, ...wpNotes].join('\n')}`);
+  log(`${stamp()} ${anyFailed ? 'AWARIA' : incomplete ? 'PRZEJŚCIE NIEPEŁNE' : mailDown ? 'KŁOPOT Z POCZTĄ' : 'OK'}: ${[...reports, ...mailNotes, ...wpNotes].join(' || ')}${anyFailed && incomplete ? ' | przejście niepełne' : ''}${reportNote} | sygnał życia: ${beat}`);
   if (undelivered || incomplete) return 2;
   return anyFailed || mailDown ? 1 : 0;
 }

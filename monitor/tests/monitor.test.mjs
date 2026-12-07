@@ -7,12 +7,15 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, beforeEach, test } from 'node:test';
+import { compareVersions, generatorVersion } from '../lib/wordpress.mjs';
 import { normalizeSite, runMonitor } from '../monitor.mjs';
 
 const TOKEN = 'TEST-TOKEN-123';
 const MAIL_TOKEN = 'MAIL-TOKEN-456';
 // mail: what the status address of the KAL-Med Mail plugin answers; null = the site has no such address (404).
-const fake = { mode: 'ok', extraCss: false, slowMs: 0, telegramStatus: 200, messages: [], pings: [], pingBodies: [], trackerHits: 0, secretSeen: [], mail: null, mailSeen: [] };
+// wp: the WordPress side; null = the pages state no version and the "wordpress.org" of the tests answers 404.
+//   { installed, productInstalled (product pages only, as from a cache), latest, released (ISO time), apiStatus, apiText }
+const fake = { mode: 'ok', extraCss: false, slowMs: 0, telegramStatus: 200, messages: [], pings: [], pingBodies: [], trackerHits: 0, secretSeen: [], mail: null, mailSeen: [], wp: null, wpSeen: [] };
 let server;
 let tracker;
 let base;
@@ -21,7 +24,7 @@ let closedPort;
 
 const FATAL_PAGE = '<html><body><div class="wp-die-message"><p>W witrynie wystąpił błąd krytyczny.</p></div></body></html>';
 const CSS = 'header#top{display:flex}body{font-family:Arial}.single_add_to_cart_button{padding:4px}form.wpcf7-form{display:block}';
-const html = (body) => `<!doctype html><html><head><meta charset="utf-8"><title>Sklep testowy</title>${fake.mode === 'no-css' ? '' : '<link rel="stylesheet" href="/style.css">'}${fake.extraCss ? '<link rel="stylesheet" href="/extra.css">' : ''}</head><body>${body}</body></html>`;
+const html = (body, stated = fake.wp?.installed) => `<!doctype html><html><head><meta charset="utf-8"><title>Sklep testowy</title>${stated ? `<meta name="generator" content="Wtyczka 9.9.9" />\n<meta name="generator" content="WordPress ${stated}" />` : ''}${fake.mode === 'no-css' ? '' : '<link rel="stylesheet" href="/style.css">'}${fake.extraCss ? '<link rel="stylesheet" href="/extra.css">' : ''}</head><body>${body}</body></html>`;
 
 function listen(handler) {
   return new Promise((done) => {
@@ -46,7 +49,7 @@ before(async () => {
       const url = new URL(req.url, 'http://x');
       const lang = url.pathname.startsWith('/en/') ? '/en' : '';
       const path = url.pathname.replace(/^\/en(?=\/)/, '');
-      const service = path.startsWith('/bot') || path.startsWith('/hc/') || path === '/control';
+      const service = path.startsWith('/bot') || path.startsWith('/hc/') || path === '/control' || path.startsWith('/wp-org/');
       const send = (status, text, headers = {}) => {
         const answer = () => { res.writeHead(status, { 'content-type': 'text/html; charset=utf-8', ...headers }); res.end(text); };
         // A slow shop: every answer of the site itself is held back.
@@ -63,6 +66,19 @@ before(async () => {
       if (path.startsWith('/hc/')) { fake.pings.push(path); fake.pingBodies.push(body); return send(200, 'OK'); }
       if (path === '/control') return send(204, '');
       if (path === '/favicon.ico') return send(204, '');
+      // "wordpress.org" of the tests: the newest version and the release package (only its headers are asked).
+      if (path === '/wp-org/version-check') {
+        fake.wpSeen.push({ what: 'api', agent: req.headers['user-agent'] || '', secret: req.headers['x-kalmed-monitor'] || '', query: url.search });
+        if (!fake.wp) return send(404, 'brak');
+        if (fake.wp.apiStatus) return send(fake.wp.apiStatus, fake.wp.apiText || 'błąd');
+        if (fake.wp.apiText) return send(200, fake.wp.apiText, { 'content-type': 'application/json' });
+        return json({ offers: [{ response: 'upgrade', current: fake.wp.latest, version: fake.wp.latest }, { response: 'autoupdate', current: fake.wp.latest, version: fake.wp.latest }], translations: [] });
+      }
+      if (path.startsWith('/wp-org/release/')) {
+        fake.wpSeen.push({ what: 'release', method: req.method, path });
+        if (!fake.wp?.released || path !== `/wp-org/release/wordpress-${fake.wp.latest}.zip`) return send(404, '');
+        return send(200, '', { 'content-type': 'application/zip', 'last-modified': new Date(fake.wp.released).toUTCString() });
+      }
       if (path === '/wp-json/kalmed-mail/v1/status') {
         fake.mailSeen.push({ token: req.headers['x-kalmed-mail-token'] || '', query: url.search, agent: req.headers['user-agent'] || '' });
         if (!fake.mail) return send(404, '{"code":"rest_no_route"}', { 'content-type': 'application/json' });
@@ -89,7 +105,7 @@ before(async () => {
         const page = (notice) => html(`${notice}<h1>Produkt ${id}</h1>
           <form class="cart" method="post"${fake.mode === 'dead-button' ? ' onsubmit="return false"' : ''}>
             <button type="submit" name="add-to-cart" value="${id}" class="single_add_to_cart_button">Dodaj do koszyka</button>
-          </form><script src="${trackerBase}/track.js"></script>`);
+          </form><script src="${trackerBase}/track.js"></script>`, fake.wp?.productInstalled ?? fake.wp?.installed);
         if (req.method === 'POST') {
           if (fake.mode === 'post-fatal') return send(500, FATAL_PAGE);
           if (fake.mode === 'first-out-of-stock' && body.includes('add-to-cart=1')) return send(200, page('<ul class="woocommerce-error"><li>Brak na stanie</li></ul>'));
@@ -123,7 +139,7 @@ before(async () => {
 
 after(() => { server.close(); tracker.close(); });
 
-beforeEach(() => { Object.assign(fake, { mode: 'ok', extraCss: false, slowMs: 0, telegramStatus: 200, messages: [], pings: [], pingBodies: [], trackerHits: 0, secretSeen: [], mail: null, mailSeen: [] }); });
+beforeEach(() => { Object.assign(fake, { mode: 'ok', extraCss: false, slowMs: 0, telegramStatus: 200, messages: [], pings: [], pingBodies: [], trackerHits: 0, secretSeen: [], mail: null, mailSeen: [], wp: null, wpSeen: [] }); });
 
 // The answer of the plugin's status address: all is well unless `over` says otherwise. Times in
 // `over` are seconds before "now" of the site (ago), turned into Unix times here.
@@ -801,4 +817,212 @@ test('mail block with a mistake is refused with a clear reason', () => {
   assert.throws(() => normalizeSite('x', site({ tokenEnv: 'T', statusPath: 'wp-json/x' })), /mail\.statusPath/);
   assert.throws(() => normalizeSite('x', site({ tokenEnv: 'T', queueAlarmMinutes: 0 })), /mail\.queueAlarmMinutes/);
   assert.equal(normalizeSite('x', site({ tokenEnv: 'KALMED_MONITOR_MAIL_TOKEN_X' })).mail.tokenEnv, 'KALMED_MONITOR_MAIL_TOKEN_X');
+});
+
+// --- WordPress: a new release that waits for the host's own update, and a version that changed,
+//     for sites whose file has a "wordpress" block.
+
+const WP_SITE = { wordpress: { autoUpdateHours: 72 } };
+const wpSetup = ({ site = WP_SITE, settings = {}, env = {} } = {}) => setup({
+  sites: [shop({ ...onePL, ...site })],
+  env,
+  settings: {
+    timeZone: 'UTC',
+    wordpress: { apiUrl: `${base}/wp-org/version-check`, releaseUrl: `${base}/wp-org/release/wordpress-{version}.zip`, timeoutMs: 2000 },
+    ...settings,
+  },
+});
+const siteState = (t) => JSON.parse(readFileSync(join(t.stateDir, 'sklep.json'), 'utf8'));
+const asked = (what) => fake.wpSeen.filter((s) => s.what === what);
+
+test('WordPress up to date: nothing is sent, the log says so; wordpress.org is asked once an hour and learns nothing about the site', async () => {
+  const t = wpSetup({ env: { KALMED_MONITOR_HEADER_SECRET: 's3cret' } });
+  fake.wp = { installed: '7.1.5', latest: '7.1.5', released: '2026-11-18T16:35:02Z' };
+  assert.equal(await t.run({}, at('2026-12-08T10:05:20Z')), 0);
+  assert.deepEqual(fake.messages, []);
+  assert.deepEqual(fake.pings, ['/hc/abc']);
+  assert.match(t.logLines.at(-1), /OK: Sklep testowy: PL OK .* \|\| WordPress Sklep testowy: 7\.1\.5, aktualny \| sygnał życia: wysłany$/);
+  assert.match(fake.pingBodies[0], /WordPress Sklep testowy: 7\.1\.5, aktualny/);
+  assert.equal(siteState(t).wordpress.installed, '7.1.5');
+
+  assert.equal(await t.run({}, at('2026-12-08T10:15:20Z')), 0);
+  assert.equal(asked('api').length, 1, 'not asked again within the hour');
+  assert.equal(await t.run({}, at('2026-12-08T11:05:20Z')), 0);
+  assert.equal(asked('api').length, 2, 'asked again after an hour');
+  assert.equal(asked('release').length, 1, 'the release date is read once');
+  assert.equal(asked('release')[0].method, 'HEAD');
+  for (const seen of asked('api')) {
+    assert.doesNotMatch(seen.agent, /kalmed/i, 'no user agent of the monitor');
+    assert.equal(seen.secret, '', 'the firewall pass header stays with the monitored site');
+    assert.equal(seen.query, '');
+  }
+  assert.deepEqual(fake.messages, []);
+});
+
+test('new minor release: told once with the date the host installs it, a line in the morning report, then the update itself', async () => {
+  const t = wpSetup({ settings: REPORT });
+  fake.wp = { installed: '7.1.5', latest: '7.1.5', released: '2026-11-18T16:35:02Z' };
+  assert.equal(await t.run({}, at('2026-12-08T09:05:20Z')), 0);
+  assert.match(fake.messages[0], /^🟢 Raport poranny 08\.12, 09:05\n.*\nWordPress 127\.0\.0\.1:\d+ – 7\.1\.5, aktualny$/);
+  fake.messages.length = 0;
+
+  fake.wp = { installed: '7.1.5', latest: '7.1.6', released: '2026-12-08T14:00:00Z' };
+  assert.equal(await t.run({}, at('2026-12-08T15:05:20Z')), 0, 'news, not a failure');
+  assert.deepEqual(fake.messages, [
+    '🔵 Sklep testowy: wyszedł WordPress 7.1.6 – wydanie poprawkowe (na stronie jest 7.1.5).\nWydany: 08.12, 14:00.\nHosting wgra go sam ok. 11.12, 14:00 (72 godz. po wydaniu). Do tego czasu: test na kopii lokalnej.',
+  ]);
+  assert.equal(fake.pings.at(-1), '/hc/abc', 'the heartbeat stays good');
+  assert.match(t.logLines.at(-1), /^\S+ OK: .* \|\| WordPress Sklep testowy: 7\.1\.5, czeka 7\.1\.6 \(hosting: ok\. 11\.12, 14:00\) \| Telegram: wysłano \| sygnał życia: wysłany$/);
+
+  assert.equal(await t.run({}, at('2026-12-08T16:05:20Z')), 0);
+  assert.equal(fake.messages.length, 1, 'told once');
+
+  assert.equal(await t.run({}, at('2026-12-09T09:05:20Z')), 0);
+  assert.match(fake.messages[1], /^🟡 Raport poranny 09\.12, 09:05\n.*\nWordPress 127\.0\.0\.1:\d+ – czeka wydanie poprawkowe 7\.1\.6 \(na stronie 7\.1\.5\); hosting wgra je sam ok\. 11\.12, 14:00$/);
+
+  // The host installs the release.
+  fake.wp.installed = '7.1.6';
+  assert.equal(await t.run({}, at('2026-12-10T14:35:20Z')), 0);
+  assert.equal(fake.messages[2], '🔵 Sklep testowy: WordPress został zaktualizowany z 7.1.5 do 7.1.6 (wydanie poprawkowe; zauważone 10.12, 14:35). Monitor sprawdza stronę jak zwykle.');
+  assert.match(fake.messages[3], /^🟢 Raport poranny 10\.12, 14:35\n.*\nWordPress 127\.0\.0\.1:\d+ – 7\.1\.6, aktualny; zmiana wersji od poprzedniego raportu: 7\.1\.5 → 7\.1\.6 \(10\.12, 14:35\)$/);
+  assert.equal(siteState(t).wordpress.pending, undefined);
+
+  assert.equal(await t.run({}, at('2026-12-11T09:05:20Z')), 0);
+  assert.equal(fake.messages.length, 5);
+  assert.match(fake.messages[4], /^🟢 Raport poranny 11\.12, 09:05\n.*\nWordPress 127\.0\.0\.1:\d+ – 7\.1\.6, aktualny$/);
+});
+
+test('major release, a site file without the hours, a release date that cannot be read yet', async () => {
+  const t = wpSetup({ site: { wordpress: {} } });
+  fake.wp = { installed: '7.1.5', latest: '7.2', released: null };
+  assert.equal(await t.run({}, at('2026-12-08T15:05:20Z')), 0);
+  assert.deepEqual(fake.messages, [
+    '🔵 Sklep testowy: wyszedł WordPress 7.2 – wydanie główne (na stronie jest 7.1.5).\nZauważony: 08.12, 15:05.\nTermin samoczynnej aktualizacji nie jest ustawiony w pliku strony.',
+  ]);
+  assert.equal(siteState(t).wordpress.pending.exact, false);
+
+  // The date is asked for again with the next check; the owner is not told twice.
+  fake.wp.released = '2026-12-08T13:00:00Z';
+  assert.equal(await t.run({}, at('2026-12-08T16:05:20Z')), 0);
+  assert.equal(fake.messages.length, 1);
+  assert.equal(asked('release').length, 2);
+  assert.equal(siteState(t).wordpress.pending.exact, true);
+  assert.equal(siteState(t).wordpress.pending.releasedAt, Date.parse('2026-12-08T13:00:00Z'));
+});
+
+test('news about a release that Telegram refused is sent with the next pass', async () => {
+  const t = wpSetup();
+  fake.wp = { installed: '7.1.5', latest: '7.1.6', released: '2026-12-08T14:00:00Z' };
+  fake.telegramStatus = 500;
+  assert.equal(await t.run({}, at('2026-12-08T15:05:20Z')), 2);
+  assert.deepEqual(fake.messages, []);
+  assert.deepEqual(fake.pings, ['/hc/abc/fail']);
+  assert.match(t.logLines.at(-1), /WordPress Sklep testowy: .* \| Telegram: NIE WYSŁANO – Telegram odpowiedział HTTP 500/);
+  fake.telegramStatus = 200;
+  assert.equal(await t.run({}, at('2026-12-08T15:15:20Z')), 0);
+  assert.equal(fake.messages.length, 1);
+  assert.match(fake.messages[0], /wyszedł WordPress 7\.1\.6/);
+  assert.equal(await t.run({}, at('2026-12-08T15:25:20Z')), 0);
+  assert.equal(fake.messages.length, 1);
+});
+
+test('release the host should have installed already: the message and the morning report say so', async () => {
+  const t = wpSetup({ settings: REPORT });
+  fake.wp = { installed: '7.1.5', latest: '7.1.6', released: '2026-12-01T10:00:00Z' };
+  assert.equal(await t.run({}, at('2026-12-08T09:05:20Z')), 0);
+  assert.match(fake.messages[0], /\nWydany: 01\.12, 10:00\.\nHosting miał go wgrać ok\. 04\.12, 10:00 \(72 godz\. po wydaniu\) – ten termin już minął\.$/);
+  assert.match(fake.messages[1], /^🟡 Raport poranny .*\nWordPress 127\.0\.0\.1:\d+ – czeka wydanie poprawkowe 7\.1\.6 \(na stronie 7\.1\.5\); hosting miał je wgrać ok\. 04\.12, 10:00, na stronie nadal stara wersja$/s);
+});
+
+test('wordpress.org that does not answer: no message and no failed pass; the morning report says it once nothing was ever read or after two days', async () => {
+  const t = wpSetup({ settings: REPORT });
+  fake.wp = { installed: '7.1.5', apiStatus: 503 };
+  assert.equal(await t.run({}, at('2026-12-08T08:05:20Z')), 0);
+  assert.deepEqual(fake.messages, []);
+  assert.deepEqual(fake.pings, ['/hc/abc']);
+  assert.match(t.logLines.at(-1), /WordPress Sklep testowy: 7\.1\.5, najnowszej wersji nie sprawdzono \(wordpress\.org odpowiedział HTTP 503\) \| sygnał życia: wysłany$/);
+  assert.equal(await t.run({}, at('2026-12-08T08:15:20Z')), 0);
+  assert.equal(asked('api').length, 2, 'asked again with the next pass');
+  assert.equal(await t.run({}, at('2026-12-08T09:05:20Z')), 0);
+  assert.match(fake.messages[0], /^🟡 Raport poranny 08\.12, 09:05\n.*\nWordPress 127\.0\.0\.1:\d+ – 7\.1\.5; najnowszej wersji nie udało się sprawdzić od 08\.12, 08:05 \(wordpress\.org odpowiedział HTTP 503\)$/);
+
+  // It answers again, then stops for longer than two days: what was known is trusted for 48 hours.
+  fake.wp = { installed: '7.1.5', latest: '7.1.5' };
+  assert.equal(await t.run({}, at('2026-12-09T09:05:20Z')), 0);
+  assert.match(fake.messages[1], /^🟢 Raport poranny 09\.12, 09:05\n.*\nWordPress 127\.0\.0\.1:\d+ – 7\.1\.5, aktualny$/);
+  fake.wp = { installed: '7.1.5', apiText: 'to nie jest JSON' };
+  assert.equal(await t.run({}, at('2026-12-10T09:05:20Z')), 0);
+  assert.match(fake.messages[2], /^🟢 Raport poranny 10\.12, 09:05\n.*\nWordPress 127\.0\.0\.1:\d+ – 7\.1\.5, aktualny$/);
+  assert.match(t.logLines.at(-1), /WordPress Sklep testowy: 7\.1\.5, aktualny/);
+  fake.wp = { installed: '7.1.5', apiText: '{"offers":[]}' };
+  assert.equal(await t.run({}, at('2026-12-12T09:05:20Z')), 0);
+  assert.match(fake.messages[3], /^🟡 Raport poranny 12\.12, 09:05\n.*\nWordPress 127\.0\.0\.1:\d+ – 7\.1\.5; najnowszej wersji nie udało się sprawdzić od 10\.12, 09:05 \(odpowiedź wordpress\.org w nieznanym układzie\)$/);
+});
+
+test('pages that state no WordPress version: said in the log and in the morning report, nothing else', async () => {
+  const t = wpSetup({ settings: REPORT });
+  fake.wp = { installed: null, latest: '7.1.6', released: '2026-12-08T14:00:00Z' };
+  assert.equal(await t.run({}, at('2026-12-09T09:05:20Z')), 0);
+  assert.match(t.logLines.at(-1), /WordPress Sklep testowy: wersji nie widać na stronie \(brak znacznika „generator”\)/);
+  assert.equal(fake.messages.length, 1);
+  assert.match(fake.messages[0], /^🟡 Raport poranny 09\.12, 09:05\n.*\nWordPress 127\.0\.0\.1:\d+ – wersji nie widać na stronie \(brak znacznika „generator”\)$/);
+});
+
+test('site without a wordpress block: wordpress.org is never asked and nothing is said', async () => {
+  const t = setup({ sites: [shop(onePL)], settings: { wordpress: { apiUrl: `${base}/wp-org/version-check` } } });
+  fake.wp = { installed: '7.1.5', latest: '7.1.6' };
+  assert.equal(await t.run(), 0);
+  assert.equal(fake.wpSeen.length, 0);
+  assert.deepEqual(fake.messages, []);
+  assert.doesNotMatch(t.logLines.at(-1), /WordPress/);
+  assert.equal(existsSync(join(t.stateDir, '_wordpress.json')), false);
+});
+
+test('a cached page that still states the old version: the highest version seen in the pass counts', async () => {
+  const t = wpSetup();
+  fake.wp = { installed: '7.1.6', productInstalled: '7.1.5', latest: '7.1.6' };
+  assert.equal(await t.run({}, at('2026-12-08T15:05:20Z')), 0);
+  assert.deepEqual(fake.messages, []);
+  assert.match(t.logLines.at(-1), /WordPress Sklep testowy: 7\.1\.6, aktualny/);
+});
+
+test('version that went back (a restored backup): told, together with the release that waits again', async () => {
+  const t = wpSetup();
+  fake.wp = { installed: '7.1.6', latest: '7.1.6', released: '2026-12-08T14:00:00Z' };
+  assert.equal(await t.run({}, at('2026-12-11T15:05:20Z')), 0);
+  fake.wp.installed = '7.1.5';
+  assert.equal(await t.run({}, at('2026-12-11T15:15:20Z')), 0);
+  assert.equal(fake.messages.length, 2);
+  assert.equal(fake.messages[0], '🟠 Sklep testowy: WordPress cofnął się z 7.1.6 do 7.1.5 (zauważone 11.12, 15:15). Możliwe przywrócenie kopii zapasowej.');
+  assert.match(fake.messages[1], /^🔵 Sklep testowy: wyszedł WordPress 7\.1\.6 – wydanie poprawkowe \(na stronie jest 7\.1\.5\)\.\nWydany: 08\.12, 14:00\.\nHosting miał go wgrać ok\. 11\.12, 14:00/);
+});
+
+test('broken shop with a new release out: both are told, the pass counts as a failure of the shop only', async () => {
+  const t = wpSetup();
+  fake.wp = { installed: '7.1.5', latest: '7.1.5' };
+  assert.equal(await t.run({}, at('2026-12-08T10:05:20Z')), 0);
+  fake.wp = { installed: '7.1.5', latest: '7.1.6', released: '2026-12-08T14:00:00Z' };
+  fake.mode = 'fatal';
+  assert.equal(await t.run({}, at('2026-12-08T15:05:20Z')), 1);
+  assert.equal(fake.messages.length, 2);
+  assert.match(fake.messages[0], /🔴 Sklep testowy: ścieżka zakupu nie działa/);
+  assert.match(fake.messages[1], /wyszedł WordPress 7\.1\.6/);
+  assert.match(t.logLines.at(-1), /^\S+ AWARIA: /);
+});
+
+test('wordpress block with a mistake is refused; the version is read from the generator tag only', () => {
+  const site = (wordpress) => ({ baseUrl: 'https://example.test', type: 'pages', wordpress, scenarios: [{ label: 'PL', pages: [{ path: '/' }] }] });
+  assert.throws(() => normalizeSite('x', site([])), /wordpress must be an object/);
+  assert.throws(() => normalizeSite('x', site({ autoUpdateHours: 0 })), /wordpress\.autoUpdateHours/);
+  assert.throws(() => normalizeSite('x', site({ autoUpdateHours: '72' })), /wordpress\.autoUpdateHours/);
+  assert.equal(normalizeSite('x', site({ autoUpdateHours: 72 })).wordpress.autoUpdateHours, 72);
+  assert.deepEqual(normalizeSite('x', site({})).wordpress, {});
+
+  assert.equal(generatorVersion('<meta name="generator" content="WooCommerce 11.3.1" />\n<meta name="generator" content="WordPress 7.1.5" />'), '7.1.5');
+  assert.equal(generatorVersion("<meta content='WordPress 7.2' name='generator'>"), '7.2');
+  assert.equal(generatorVersion('<meta name="description" content="WordPress 7.1.5"><p>WordPress 9.9.9</p>'), null);
+  assert.equal(generatorVersion('<meta name="generator" content="WordPress.com">'), null);
+  assert.ok(compareVersions('7.2', '7.1.9') > 0);
+  assert.ok(compareVersions('7.1.10', '7.1.9') > 0);
+  assert.equal(compareVersions('7.2', '7.2.0'), 0);
 });

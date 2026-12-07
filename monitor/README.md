@@ -63,6 +63,7 @@ Każde przejście zostawia w sklepie jedną sesję gościa z koszykiem na język
 | `lib/common.mjs` | rozpoznawanie strony błędu i zapory |
 | `lib/style.mjs` | wykrywanie strony bez stylu albo ze zepsutym stylem |
 | `lib/mail.mjs` | odczyt stanu poczty strony (wtyczka KAL-Med Mail), alarm o poczcie, wiersz „Poczta” w raporcie porannym |
+| `lib/wordpress.mjs` | wersja WordPressa strony i najnowsze wydanie: wiadomość o nowym wydaniu i o zmianie wersji, wiersz „WordPress” w raporcie porannym |
 | `tools/style-report.mjs` | pomocnik do pisania reguł stylu: pokazuje arkusze, liczbę reguł CSS i wygląd wskazanych elementów |
 | `config/production/` | ustawienia dla produkcji: `settings.json` i jeden plik na stronę w `sites/` |
 | `config/local/` | to samo dla kopii lokalnej sklepu (`http://localhost:8080`) |
@@ -170,6 +171,34 @@ Sekrety nie leżą w repozytorium. Program czyta je ze zmiennych środowiskowych
 | `KALMED_MONITOR_HEARTBEAT_URL` | adres sygnału życia w healthchecks.io |
 | `KALMED_MONITOR_HEADER_SECRET` | opcjonalnie: wartość nagłówka `X-Kalmed-Monitor`, po której zapora może przepuszczać monitor; wysyłana tylko do monitorowanej strony |
 
+### Wersja WordPressa (blok `wordpress`)
+
+Nieobowiązkowy blok w pliku strony działającej na WordPressie. Po co: hosting (SiteGround) sam wgrywa nowe wydania WordPressa po ustawionej zwłoce, najwyżej 72 godziny po wydaniu, i nie da się tego wyłączyć. Monitor uprzedza o nowym wydaniu, żeby w tym oknie zdążyć je sprawdzić na kopii lokalnej, i mówi, kiedy wersja na stronie się zmieniła.
+
+```json
+"wordpress": { "autoUpdateHours": 72 }
+```
+
+- `autoUpdateHours` (nieobowiązkowe): po ilu godzinach od wydania hosting wgrywa je sam. Bez tej liczby wiadomości nie podają terminu.
+- Ustawienia wspólne dla wszystkich stron: `wordpress` w `settings.json`, np. `{ "checkMinutes": 60 }` (domyślne wartości: `WORDPRESS_DEFAULTS` w `lib/wordpress.mjs`).
+
+Skąd monitor to wie:
+
+- **Wersja na stronie:** znacznik `<meta name="generator" content="WordPress x.y.z">` w stronach, które przeglądarka i tak otwiera (żadnego dodatkowego zapytania do strony). Strona z cache może podawać starszą wersję niż strona zbudowana przed chwilą, więc liczy się najwyższa wersja widziana w przejściu. Gdy znacznik jest wyłączony, monitor pisze, że wersji nie widać.
+- **Najnowsza wersja:** `api.wordpress.org`, najwyżej raz na godzinę dla wszystkich stron razem, równolegle z pracą przeglądarki. Data wydania: nagłówek `Last-Modified` paczki wydania na `downloads.wordpress.org` (samo zapytanie o nagłówki, paczka nie jest pobierana). Te zapytania nie niosą niczego o monitorowanych stronach: ani adresu, ani wersji, ani własnej nazwy programu. Wynik leży w `<katalog stanu>/_wordpress.json`.
+
+Co przychodzi na Telegram (to wiadomości, nie alarmy: nie zmieniają kodu wyjścia ani sygnału życia):
+
+| Co widzi monitor | Wiadomość |
+|---|---|
+| wyszła wersja nowsza niż na stronie | raz: numer, rodzaj wydania (główne albo poprawkowe), data wydania i przybliżony termin, w którym hosting wgra je sam |
+| wersja na stronie wzrosła | raz: „WordPress został zaktualizowany z … do …” |
+| wersja na stronie spadła | raz: „WordPress cofnął się z … do …” (możliwe przywrócenie kopii zapasowej) |
+
+Raport poranny ma dla takiej strony wiersz „WordPress”: `7.1.5, aktualny` (zielony), czekające wydanie z terminem, zmiana wersji od poprzedniego raportu, a na żółto także: termin hostingu minął i na stronie nadal stara wersja, wersji nie widać na stronie, najnowszej wersji nie udało się sprawdzić (nigdy albo od ponad 48 godzin). Wiadomość, której Telegram nie przyjął, idzie przy następnym przejściu.
+
+Czego to nie robi: nie sprawdza wersji wtyczek ani motywów, nie wstrzymuje aktualizacji i nie testuje nowego wydania – test na kopii lokalnej robi sesja projektu strony. Termin hostingu jest przybliżony: liczony od daty paczki wydania, a hosting ma własny harmonogram.
+
 ## Uruchamianie
 
 W katalogu `monitor/`:
@@ -187,6 +216,12 @@ npm test
 - `--only <nazwa>`: tylko jedna strona.
 - `--state-dir <katalog>`: gdzie program pamięta, czy trwa awaria, i gdzie zapisuje zrzuty ekranu (domyślnie `var/` w katalogu ustawień; nie jest śledzony przez Git).
 - Kod wyjścia: 0 – wszystkie strony działają; 1 – awaria potwierdzona i zgłoszona; 2 – monitor nie mógł zrobić swojego (przeglądarka się nie uruchomiła, brak internetu, wiadomość niewysłana, zabrakło czasu na część sprawdzeń).
+
+## Co sprawdzono 07.12.2026 (wersja WordPressa, wersja 2.3.0)
+
+- 59 testów automatycznych przechodzi: 47 wcześniejszych bez zmian i 12 nowych (wersja aktualna i pytanie wordpress.org raz na godzinę, bez danych o stronie; nowe wydanie poprawkowe: jedna wiadomość z terminem, wiersz w raporcie porannym, potem wiadomość o aktualizacji; wydanie główne, plik strony bez liczby godzin i data wydania odczytana później; wiadomość odrzucona przez Telegram; termin hostingu, który minął; wordpress.org bez odpowiedzi, z odpowiedzią nie w tym formacie i w nieznanym układzie; strona bez znacznika wersji; strona bez bloku `wordpress`; strona z cache ze starszą wersją; wersja, która się cofnęła; zepsuty sklep i nowe wydanie naraz; błędny blok `wordpress`).
+- Tryb próbny z prawdziwym wordpress.org, z laptopa: kopia lokalna sklepu (rdzeń 7.1.3) – „wyszedł WordPress 7.1.5 – wydanie poprawkowe (na stronie jest 7.1.3). Wydany: 18.11, 17:35”; produkcyjny sklep – „WordPress apteka.kalmed.co.uk – 7.1.5, aktualny” w dzienniku i w raporcie porannym. Oba przejścia poprawne w obu językach.
+- **Nie sprawdzono:** maszyny docelowej (czy z niej widać `api.wordpress.org` i `downloads.wordpress.org`); prawdziwego nowego wydania WordPressa (od napisania kodu żadne nie wyszło), w tym zgodności podanego terminu z tym, kiedy SiteGround faktycznie wgra wydanie; wydania głównego i wersji próbnych (RC) – tych monitor nie zgłasza, bo wordpress.org podaje tylko wersje stabilne.
 
 ## Co sprawdzono 05.12.2026 (poczta, wersja 2.2.0)
 
