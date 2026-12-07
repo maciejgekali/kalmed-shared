@@ -9,6 +9,36 @@ Czytaj w całości na początku pracy nad wspólną wtyczką, zaraz po `AI_CONTE
 | KAL-Med Mail | 0.2.0 (2026-12-05) | dowiązana i włączona, bez ustawień (poczta idzie do Mailpita); przez dowiązanie działa tam już kod 0.2.0, **niesprawdzony w tej witrynie** | **0.1.0**, wgrana 2026-12-01 (osiem plików, bez `tests/`), włączona, wysyłka przez Microsoft 365 działa od 2026-12-01 wieczorem (nadawca `reception@kalmed.co.uk`); 0.2.0 wdraża sesja kalmed.co.uk po własnym teście | lokalnie dowiązana i włączona od 2026-12-05, bez ustawień (wysyłka wyłączona), cztery zestawy testów przechodzą; **na produkcji sklepu pliki 0.2.0 od 2026-12-05, 17:00 UTC** (dziesięć plików, bez `tests/`, identyczne z `a455631`; znacznik Git `kalmed-mail-0.2.0`); **włączona przez właściciela 2026-12-05 (między 17:06 a 17:24 UTC), dane z Entra wpisane, wiadomość próbna przez prawdziwy Microsoft 365 doszła** (relacja właściciela); **wysyłka przez wtyczkę włączona przez właściciela 2026-12-07 ok. 10:20 UTC** – od tej chwili pocztę sklepu wysyła KAL-Med Mail przez Microsoft 365 (nadawca `info@apteka.kalmed.co.uk`), z ponawianiem i kopią w „Wysłanych”; WP Mail SMTP Pro zostaje zainstalowany jako droga powrotu; pierwsza kontrola godzinna przez WP-Cron 10:26:47 UTC dobra; zamówienie próbne właściciela: „Testy OK, maile doszły” (dziennik wtyczki: trzy nowe przyjęte wiadomości, żadnej utraconej); odczyt stanu działa od 2026-12-07 (skrót tokenu w kodzie sklepu filtrem `kalmed_mail_status_token_hashes`, token na maszynie monitora) |
 | KAL-Med Cache | 1.0.0 (2026-12-05) | nie podpięta; ma jeszcze dwa własne moduły cache (wymiana: zob. „KAL-Med Cache 1.0.0”) | – | lokalnie dowiązana i włączona, scenariusze przechodzą; **na produkcji 1.0.0 od 2026-12-05, 12:48 UTC** (siedem plików, bez `tests/`; włączona kodem sklepu; znacznik Git `kalmed-cache-1.0.0`) |
 
+## Przekazanie do sesji kalmed.co.uk (2026-12-07)
+
+**Decyzja właściciela z 2026-12-07 (sesja apteki):** monitor, KAL-Med Mail i KAL-Med Cache są po stronie sklepu skończone; teraz sesja projektu kalmed.co.uk ma pobrać nowe wersje, przetestować je u siebie i dostosować monitor do swojej strony. Termin wybiera właściciel.
+
+| Co | Wersja w repozytorium | Sklep, produkcja | kalmed.co.uk | Notatka z krokami (katalog `C:\Projects\kalmed.co.uk`) |
+|---|---|---|---|---|
+| Monitor | 2.3.0 (`5001127`), na maszynie od 2026-12-07, 11:37 UTC | pilnuje ścieżki zakupu, stylu, poczty i wersji WordPressa | brak pliku strony – strona nie jest monitorowana | `NOTE_FROM_APTEKA_SESSION_site-monitor.md` |
+| KAL-Med Mail | 0.2.0 (`a455631`) | wysyła pocztę sklepu od 2026-12-07, ok. 10:20 UTC | produkcja 0.1.0; kopia lokalna przez dowiązanie działa na 0.2.0, niesprawdzona | `NOTE_FROM_APTEKA_SESSION_mail-plugin-0.2.0.md` |
+| KAL-Med Cache | 1.0.0 (`36fef38`) | działa od 2026-12-05, 12:48 UTC | nie podpięta; strona ma dwa własne moduły cache | `NOTE_FROM_APTEKA_SESSION_cache-plugin-ready.md` |
+
+**Co w tych notatkach jest nieaktualne (pisane 04–05.12.2026):**
+
+- `…site-monitor.md`: „Kiedy się tym zająć: nie teraz” – ten moment nadszedł (decyzja wyżej). Monitor ma wersję 2.3.0 i 59 testów, nie 33. Doszły dwa bloki, które strona może mieć w swoim pliku: `mail` (stan poczty; wymaga KAL-Med Mail 0.2.0 na produkcji strony i tokenu na maszynie) oraz `wordpress` (uprzedzenie o nowym wydaniu WordPressa; `autoUpdateHours` według ustawień hostingu tej strony – zapytać właściciela). Opis obu: `monitor/README.md`.
+- `…mail-plugin-0.2.0.md`: zdania „0.2.0 nie widziała jeszcze prawdziwego Microsoft 365” i „na maszynie jest jeszcze starsza wersja kodu” – już nieprawdziwe. Aktualna lista rzeczy niesprawdzonych: część „KAL-Med Mail 0.2.0” niżej.
+- `…cache-plugin-ready.md`: aktualna. Wykrywanie wdrożenia potwierdzone ponownie 2026-12-07, 11:08 UTC (po wdrożeniu stylu sklepu strony od razu podawały nową wersję).
+
+**Proponowana kolejność (propozycja sesji apteki, nie decyzja właściciela):**
+
+1. Plik strony w monitorze (rodzaj `pages`, blok `style`). Nie zmienia kodu strony ani części wspólnej, a kalmed.co.uk nie jest dziś monitorowana wcale.
+2. KAL-Med Mail 0.2.0 na produkcję kalmed.co.uk po własnym teście; potem bloki `mail` i `wordpress` w pliku strony.
+3. KAL-Med Cache zamiast dwóch modułów strony, z integracją Polylang. To zmienia wspólny kod (nowa wersja wtyczki), więc sklep wdraża ją dopiero po teście u siebie; sesja kalmed.co.uk zostawia wtedy notatkę `NOTE_FROM_KALMED_SESSION_….md` w projekcie apteki.
+
+**Na co uważać:**
+
+- **Jedna sesja naraz nad `kalmed-shared`.** Kopia lokalna sklepu działa na tym kodzie przez dowiązanie katalogów. Sesja apteki robi 07–08.12.2026 rundę aktualizacji wtyczek sklepu i testuje ją lokalnie: zmiana w `plugins/` w tym czasie zafałszuje jej wyniki. Zmiany w `plugins/` dopiero po tej rundzie albo po uzgodnieniu z właścicielem.
+- **Maszyna monitora.** Wysyłka kodu tylko za zgodą właściciela, tylko skryptem `monitor/deploy/push-to-server.sh`, poza minutami 58–02; po zmianie `package-lock.json` zaraz `npm ci --omit=dev`. Po dopisaniu strony zmierzyć czas całego przejścia (dziś ok. 26 s dla samego sklepu; limit 175 s). Zezwolenia na SSH i wysyłkę są w ustawieniach sesji apteki; czy sesja kalmed.co.uk dostaje własne, czy wysyłkę robi sesja apteki, decyduje właściciel. Monitor jest obserwowany do ok. 2026-12-11 (dziennik sklepu, A28).
+- **Blok `mail`:** dopiero gdy 0.2.0 jest na produkcji strony z włączoną wysyłką – monitor alarmuje od razu, gdy wysyłka jest wyłączona albo adres stanu nie odpowiada. Token: `monitor/deploy/README.md`, „Token odczytu stanu poczty”.
+- **KAL-Med Mail 0.2.0 pracuje na produkcji dopiero od 2026-12-07.** Kolejka ponowień nie była tam jeszcze potrzebna, więc ponawianie z prawdziwym Microsoft 365 jest nadal niesprawdzone. Zdanie sesji apteki: wdrożenie na produkcję kalmed.co.uk po kilku dniach pracy w sklepie jest bezpieczniejsze; test lokalny można robić od razu.
+- **Nie sprawdzono dla kalmed.co.uk niczego:** ani zapory wobec ruchu z maszyny monitora, ani żadnej z dwóch wtyczek w witrynie z Polylangiem i bez WooCommerce.
+
 ## KAL-Med Mail 0.2.0 (2026-12-05)
 
 Napisana 2026-12-05 w sesji projektu apteki (sesja 7 planu B4), przed przełączeniem sklepu z WP Mail SMTP Pro. Opis: `plugins/kalmed-mail/README.md` („Ponawianie”, „Kontrola połączenia i odczyt stanu”), lista zmian: `plugins/kalmed-mail/CHANGELOG.md`.
@@ -28,14 +58,15 @@ Napisana 2026-12-05 w sesji projektu apteki (sesja 7 planu B4), przed przełącz
 - Ekran w panelu przez HTTP: bez ostrzeżeń PHP; „Sprawdź połączenie teraz”; token tworzony, pokazywany raz, usuwany; zapis opcji „Ponawianie”; odmowa bez tokenu formularza.
 - Adres stanu przez HTTP (Apache): 404 bez skonfigurowanego tokenu, 403 bez tokenu i ze złym, 200 z dobrym w obu nagłówkach, także pod `/en/`; nagłówek `Cache-Control: no-store`.
 
-**Nie sprawdzone:**
+**Produkcja sklepu (stan 2026-12-07, 12:00 UTC):** zwykła wysyłka przez prawdziwy Microsoft 365 działa od ok. 10:20 UTC (dziennik wtyczki do 11:00 UTC: dziesięć przyjętych wiadomości, żadnej utraconej; zamówienie próbne właściciela: „Testy OK, maile doszły”). Kontrola godzinna przez WP-Cron działa (pierwsza 10:26:47 UTC; monitor w każdym przejściu od 10:55 UTC czyta „kontrola OK”). Adres stanu odpowiada maszynie monitora 200, bez cache serwera; zapora SiteGround i Cloudflare przepuszcza zapytanie spoza przeglądarki. Wiadomość sklepu przechodzi SPF, DKIM (domena `apteka.kalmed.co.uk`) i DMARC (relacja właściciela z nagłówków, 2026-12-07). WP Mail SMTP Pro zostaje zainstalowany jako droga powrotu.
 
-1. Nowe części z prawdziwym Microsoft 365 (odpowiedzi 429 i 5xx prawdziwej usługi, czas braku odpowiedzi).
-2. WP-Cron na prawdziwym serwerze: przejście kolejki i kontrola były wywoływane bezpośrednio, nie przez harmonogram.
-3. Adres stanu za SiteGround: czy Dynamic Cache go nie zapamiętuje i czy zapora przepuszcza zapytanie monitora spoza przeglądarki.
-4. Witryna bez WooCommerce i z Polylangiem (kalmed.co.uk): żaden test 0.2.0 tam nie przeszedł.
-5. Ekran w przeglądarce okiem (sprawdzony tylko kod HTML).
-6. Wiadomości z załącznikami w kolejce: scenariusze kolejki używają wiadomości bez załączników.
+**Nie sprawdzone (lista poprawiona 2026-12-07):**
+
+1. Odpowiedzi 429 i 5xx prawdziwej usługi i brak odpowiedzi: na produkcji sklepu jeszcze się nie zdarzyły.
+2. Przejście kolejki przez WP-Cron na prawdziwym serwerze: monitor przy każdym odczycie widział kolejkę pustą.
+3. Witryna bez WooCommerce i z Polylangiem (kalmed.co.uk): żaden test 0.2.0 tam nie przeszedł.
+4. Ekran ustawień okiem agenta: właściciel używał go na produkcji sklepu 05.12 i 07.12 (dane z Entra, wiadomość próbna, włączenie wysyłki) i nie zgłosił błędu; agent sprawdzał tylko kod HTML.
+5. Wiadomości z załącznikami w kolejce: scenariusze kolejki używają wiadomości bez załączników.
 
 **Dla sesji kalmed.co.uk:** kopia lokalna tej witryny działa przez dowiązanie już na kodzie 0.2.0; produkcja zostaje na 0.1.0 do własnego testu i zgody właściciela. Na serwer idzie dziesięć plików zamiast ośmiu. Notatka (napisana 05.12.2026 na polecenie właściciela): `C:\Projects\kalmed.co.uk\NOTE_FROM_APTEKA_SESSION_mail-plugin-0.2.0.md`.
 
@@ -142,8 +173,9 @@ Repozytorium założone 2026-12-01 w sesji 21 projektu kalmed.co.uk (wyjątek w�
 ## Co dalej
 
 1. **kalmed.co.uk: zrobione.** Aplikacja w Entra, rola w Exchange, wdrożenie, włączenie i wysyłka działają od 2026-12-01 (zob. „Wynik na prawdziwym Microsoft 365”).
-2. **Sklep (Apteka KAL-Med):** kroki są w notatce `NOTE_FROM_KALMED_SESSION_mail-plugin-ready.md` w katalogu głównym projektu apteki (zostawiona 2026-12-01 na polecenie właściciela). Robi to sesja otwarta w projekcie apteki, gdy właściciel zdecyduje. Przed przełączeniem: wersja PHP sklepu (wtyczka wymaga 8.1), załączniki WooCommerce powyżej 3 MB (punkt 3 listy „Nie sprawdzone”), współistnienie z WP Mail SMTP Pro (nie sprawdzane), DKIM dla domeny sklepu.
+2. **Sklep (Apteka KAL-Med): zrobione 2026-12-07** – pocztę sklepu wysyła KAL-Med Mail 0.2.0 (zob. „KAL-Med Mail 0.2.0”, „Produkcja sklepu”). Zostaje decyzja właściciela o odinstalowaniu WP Mail SMTP Pro po kilku dniach obserwacji (dziennik sklepu, B4).
 3. **Zostało do sprawdzenia na prawdziwej skrzynce:** punkty 3, 5 i 6 z listy „Nie sprawdzone”.
-4. **DKIM `kalmed.co.uk`: zrobione 2026-12-01** (właściciel; rekordy sprawdzone przez agenta w publicznym DNS, status w Microsoft 365 i wynik testu Gmail według relacji właściciela). Kroki i wartości: `docs/kalmed-mail-entra.md`, część „DKIM”. **Zostaje `apteka.kalmed.co.uk`:** każda poddomena wysyłająca pocztę potrzebuje własnej konfiguracji DKIM i własnej pary rekordów CNAME (dokumentacja Microsoftu, „Set up DKIM to sign mail from your Microsoft 365 domain”, odczytana 2026-12-01).
+4. **DKIM `kalmed.co.uk`: zrobione 2026-12-01** (właściciel; rekordy sprawdzone przez agenta w publicznym DNS, status w Microsoft 365 i wynik testu Gmail według relacji właściciela). Kroki i wartości: `docs/kalmed-mail-entra.md`, część „DKIM”. **`apteka.kalmed.co.uk`: zrobione** – wiadomość sklepu z 2026-12-07 ma DKIM „PASS” z domeną `apteka.kalmed.co.uk`, SPF i DMARC też „PASS” (relacja właściciela z nagłówków). Każda kolejna poddomena wysyłająca pocztę potrzebuje własnej konfiguracji DKIM i własnej pary rekordów CNAME (dokumentacja Microsoftu, „Set up DKIM to sign mail from your Microsoft 365 domain”, odczytana 2026-12-01).
 5. **Zasada „kto zmienia repozytorium”: rozstrzygnięta** 2026-12-01 – sesja projektu, który jest akurat otwarty (`AI_CONTEXT.md`, punkt 1).
 6. **KAL-Med Cache:** wersja 1.0.0 jest w repozytorium od 2026-12-05 (zob. „KAL-Med Cache 1.0.0”). W sklepie zrobione 2026-12-05: wdrożenie na produkcję i usunięcie WP-Optimize. Zostaje wymiana modułów cache w kalmed.co.uk (sesja tamtego projektu, z integracją Polylang). Plan źródłowy: `C:\Projects\kalmed.co.uk\handoff\SHARED-PLUGIN-PLAN.md`.
+7. **kalmed.co.uk – trzy zadania przekazane 2026-12-07:** plik strony w monitorze, KAL-Med Mail 0.2.0 na produkcję, KAL-Med Cache zamiast modułów strony. Zob. „Przekazanie do sesji kalmed.co.uk (2026-12-07)” na górze tego pliku.
