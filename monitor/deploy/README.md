@@ -162,7 +162,11 @@ Wklej każdą wartość zaraz po znaku `=` w jej wierszu. Zapis: `Ctrl+O`, `Ente
 
 Doświadczenie z 04.12.2026: edytor przerwany bez zapisu zostawia wpisy w pliku `env.save` obok. Identyfikatora rozmowy nie trzeba szukać ręcznie: gdy token jest już w pliku, a właściciel napisał do bota, agent odczytuje identyfikator na maszynie zapytaniem `getUpdates` i wpisuje go sam (token nie opuszcza maszyny).
 
-## Token odczytu stanu poczty (od wersji 2.2.0; jeszcze niewykonane)
+## Token odczytu stanu poczty (od wersji 2.2.0; dla sklepu wykonane 07.12.2026)
+
+**Sklep, 07.12.2026:** token utworzony drogą A ok. 09:40 UTC, skrót w kodzie sklepu od 09:51 UTC, wysyłka we wtyczce włączona ok. 10:20 UTC, blok `mail` na maszynie od 10:47 UTC (commit `f587675`), pierwsze przejście z odczytem poczty 10:55 UTC `OK`. Plik sekretów ma teraz cztery wiersze.
+
+**Uwaga do kolejności:** blok `mail` dodaje się dopiero po włączeniu wysyłki we wtyczce strony. Monitor zgłasza „wysyłka przez Microsoft 365 jest wyłączona” już przy pierwszym przejściu.
 
 Strona z blokiem `mail` w swoim pliku potrzebuje na maszynie czwartej wartości w pliku sekretów: tokenu, po którym wtyczka KAL-Med Mail tej strony wpuszcza monitor. Dwie drogi:
 

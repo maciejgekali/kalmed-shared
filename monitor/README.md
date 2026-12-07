@@ -192,7 +192,8 @@ npm test
 
 - 47 testów automatycznych przechodzi: 34 wcześniejsze bez zmian i 13 nowych dotyczących poczty (poczta działa i nic nie jest wysyłane; strona bez bloku `mail` nie jest pytana; kolejka ponad godzinę: alarm, cisza, przypomnienie, powrót; utracona wiadomość zgłaszana raz; alarm i powrót odrzucone przez Telegram wysyłane przy następnym przejściu; wysyłka wyłączona albo niepełna; trzy przypadki kontroli „co godzinę”; nieczytelny adres stanu po trzecim przejściu; 404, zły token, brak tokenu i odpowiedź nie w tym formacie; zepsuty sklep nie daje alarmu o poczcie; wiersz „Poczta” w raporcie porannym w czterech stanach; błędny blok `mail`). Token nie trafia do dziennika.
 - Kopia lokalna sklepu z prawdziwą wtyczką KAL-Med Mail 0.2.0 (tryb próbny): monitor odczytał adres stanu i zgłosił „wysyłka przez Microsoft 365 jest wyłączona”, zgodnie ze stanem kopii.
-- **Nie sprawdzono:** maszyny docelowej i produkcji (plik `config/production/sites/apteka.json` nie ma jeszcze bloku `mail`, więc zachowanie monitora na maszynie się nie zmienia, dopóki sklep nie przejdzie na KAL-Med Mail); czy zapora SiteGround albo Cloudflare przepuszcza zapytanie spoza przeglądarki do `/wp-json/`.
+- **Sprawdzone 07.12.2026 na maszynie docelowej i produkcji sklepu:** plik `config/production/sites/apteka.json` ma blok `mail` (na maszynie od 10:47 UTC, commit `f587675`); pierwsze przejście, 10:55 UTC, odczytało stan poczty („wysyłka włączona, w kolejce 0, utracone w 24 godz. 0, kontrola OK”); zapora SiteGround i Cloudflare przepuszczają zapytanie spoza przeglądarki do `/wp-json/`, odpowiedź nie zostaje w cache serwera.
+- **Nie sprawdzono:** prawdziwego alarmu o poczcie na Telegramie; wiersza „Poczta” w raporcie porannym na maszynie (pierwszy 08.12.2026).
 
 ## Co sprawdzono 04.12.2026
 
