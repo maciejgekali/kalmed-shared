@@ -1,6 +1,6 @@
 # KAL-Med Cache
 
-Wtyczka WordPress: mówi serwerowi SiteGround, które zapamiętane strony są nieaktualne. Wspólna dla Apteki KAL-Med (WooCommerce + WPML) i kalmed.co.uk.
+Wtyczka WordPress: mówi serwerowi SiteGround, które zapamiętane strony są nieaktualne. Wspólna dla Apteki KAL-Med (WooCommerce + WPML) i kalmed.co.uk (Polylang).
 
 ## Po co
 
@@ -36,6 +36,17 @@ Poza serwerem SiteGround (kopia lokalna) gniazda nie ma i nic nie jest wysyłane
 | Wdrożenie plików przez FTP (zmieniona data albo rozmiar pliku PHP własnej wtyczki `kalmed-*`, tej wtyczki albo motywu potomnego) | cała witryna, przy pierwszym żądaniu po zmianie |
 | Samo `update_post_meta()` albo zapis SQL | nic – wtyczka tego nie widzi; własny kod woła funkcje z części „Dla własnego kodu” |
 
+### Witryny wielojęzyczne (integracje z WPML i Polylangiem)
+
+| Zdarzenie | Zakres |
+|---|---|
+| Czyszczenie celowane wpisu (`purge_post()`, komentarz, stan produktu) | adresy wszystkich opublikowanych wersji językowych wpisu |
+| Wpis jest stroną główną witryny albo wersji językowej | cała witryna |
+| Tłumaczenie tekstu zapisane w panelu (WPML String Translation; Polylang: Języki → Tłumaczenia) | cała witryna |
+| Adres katalogu języka (`/en/`) albo strony głównej języka razem z podstronami, podany w „Wyczyść ten adres” lub `purge_url()` | odrzucony – to cała wersja językowa, czyści ją „Wyczyść cały cache” |
+
+Polylang z językiem branym z treści (kalmed.co.uk): strona główna języka jest zwykłą stroną, pod którą leżą wszystkie pozostałe strony tego języka (`/strona-glowna/`, `/home-page/`), więc jej adres z podstronami to cała wersja językowa. Integracja dopisuje te adresy do katalogów języków. Na witrynie z Polylangiem integracja z WPML jest zdejmowana: Polylang odpowiada na część filtrów WPML i bez tego obie integracje pracowałyby naraz.
+
 ### Reguły sklepu (integracja z WooCommerce)
 
 | Zdarzenie | Zakres |
@@ -61,13 +72,14 @@ Cała witryna przy zmianie ceny czy dostępności: te dane są także na listach
 | `includes/class-admin.php` | ekran w panelu: stan, „Wyczyść cały cache”, „Wyczyść ten adres”, dziennik |
 | `includes/integrations/class-woocommerce.php` | reguły dla produktów, wariantów i stanów magazynowych |
 | `includes/integrations/class-wpml.php` | adresy wszystkich wersji językowych wpisu, katalogi języków, tłumaczenia tekstów |
+| `includes/integrations/class-polylang.php` | to samo dla Polylanga, do tego strony główne języków; od 1.1.0 |
 | `includes/integrations/class-wp-optimize.php` | okres przejściowy: czyści także cache stron WP-Optimize, dopóki ten istnieje na witrynie |
 | `uninstall.php` | usuwa dziennik i zapisany odcisk plików przy usunięciu wtyczki |
 | `tests/` | atrapa Site Tools i scenariusze; nie trafia na serwer |
 
 Integracje dopinają się tylko do akcji i filtrów wtyczki, której dotyczą. Bez tej wtyczki na witrynie nic się nie uruchamia, więc nie ma czego włączać ani wyłączać osobno dla każdej witryny.
 
-Integracji z Polylangiem jeszcze nie ma (kalmed.co.uk): bez niej czyszczenie celowane obejmuje tylko jedną wersję językową wpisu. Wzór: `class-wpml.php` (filtry `kalmed_cache_post_urls` i `kalmed_cache_root_paths`).
+Kolejna integracja wielojęzyczna: wzór to `class-wpml.php` i `class-polylang.php` (filtry `kalmed_cache_post_urls` i `kalmed_cache_root_paths`).
 
 ## Dla własnego kodu witryny
 
@@ -112,18 +124,21 @@ cp wp-content/plugins/kalmed-cache/tests/local-kalmed-cache-test.php wp-content/
 # 3. scenariusze
 wp eval-file wp-content/plugins/kalmed-cache/tests/scenarios-core.php
 wp eval-file wp-content/plugins/kalmed-cache/tests/scenarios-woocommerce.php
+wp eval-file wp-content/plugins/kalmed-cache/tests/scenarios-polylang.php
 ```
 
 - `scenarios-core.php`: strony, komentarze, kategorie, menu, funkcje publiczne, integracja z WP-Optimize na atrapie. Działa na każdej witrynie.
 - `scenarios-woocommerce.php`: zapis produktu, stany, zamówienia, warianty, REST, szkice, kategorie, opinie. Produkty testowe ustawia się zmiennymi `KC_SIMPLE` i `KC_VARIABLE` (domyślne numery są ze sklepu).
+- `scenarios-polylang.php`: dwie strony testowe będące swoimi tłumaczeniami (jedna i obie opublikowane), strony główne i katalogi języków, tłumaczenia tekstów, zdjęcie integracji z WPML. Wymaga Polylanga z co najmniej dwoma językami; strony testowe usuwa na końcu.
 - Atrapa z drugim argumentem `fail` odrzuca wszystko, z `fail-path` tylko czyszczenie celowane; port dla jednego procesu ustawia zmienna `KALMED_CACHE_TEST_PORT`.
 
 Scenariusze działają tylko na kopii lokalnej (adres `localhost`), przywracają dane produktów i zostawiają w koszu jedną stronę i jeden produkt testowy, które usuwa następne uruchomienie albo `KC_CLEANUP=1`.
 
-## Ograniczenia wersji 1.0.0
+## Ograniczenia wersji 1.1.0
 
 - Na prawdziwym serwerze SiteGround (sklep, od 2026-12-05) potwierdzone jest czyszczenie całej witryny. Nie sprawdzone: czyszczenie pojedynczej ścieżki przez gniazdo i czas jednego zlecenia. Wtyczka SiteGround wysyła tą drogą tylko całą witrynę i pojedyncze adresy; dlatego jest wyłącznik `kalmed_cache_targeted`.
 - Zmian zapisanych samym `update_post_meta()` albo SQL wtyczka nie widzi.
 - Zapis więcej niż 40 adresów w jednym żądaniu (na witrynie w dwóch językach to ponad 20 produktów) kończy się czyszczeniem całej witryny (celowo).
 - Integracja z WP-Optimize sprawdzona tylko na atrapie; nazwy jego funkcji odczytane z kodu WP-Optimize 4.7.1.
-- Brak integracji z Polylangiem.
+- Integracja z Polylangiem sprawdzona na Polylangu 3.9.3 z językiem branym z treści (kalmed.co.uk, kopia lokalna). Nie sprawdzona: z językiem w katalogu adresu (`/en/…`), w subdomenie ani w osobnej domenie.
+- Ustawień motywu zapisywanych poza `theme_mods_*` (np. opcje `gdlr_*` motywów GoodLayers) wtyczka nie zna: witryna zgłasza je sama przez `flush_all()`.
