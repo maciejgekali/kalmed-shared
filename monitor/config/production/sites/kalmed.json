@@ -3,6 +3,9 @@
   "baseUrl": "https://kalmed.co.uk",
   "type": "pages",
   "allowHosts": [],
+  "mail": {
+    "tokenEnv": "KALMED_MONITOR_MAIL_TOKEN_KALMED"
+  },
   "style": {
     "minRules": 3200,
     "checks": [
