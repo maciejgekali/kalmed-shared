@@ -89,6 +89,8 @@ Skrypt wysyła tylko to, co jest zatwierdzone w Git (`HEAD`), podmienia cały ka
 
 **Wersja 2.3.0 (07.12.2026, wersja WordPressa; na maszynie od 07.12.2026, 11:37 UTC, commit `5001127`, `npm ci` wykonane, pierwsze przejście 11:45 UTC poprawne):** numer wersji w `package-lock.json` się zmienił, więc po wysyłce trzeba wykonać `npm ci` jak wyżej. Od tej wersji monitor, dla stron z blokiem `wordpress`, pyta najwyżej raz na godzinę `api.wordpress.org` i (tylko o nagłówki) `downloads.wordpress.org` – zwykłe zapytania HTTPS wychodzące z maszyny, bez przeglądarki; z `localhost` nadal nic się nie łączy, minuty zegara i czas przejścia bez zmian. Wynik leży w `~/kalmed-monitor/var/_wordpress.json`.
 
+**Wersja 2.4.0 (09.12.2026, plik strony kalmed.co.uk i strona pytana z pominięciem cache):** numer wersji w `package-lock.json` się zmienił, więc po wysyłce trzeba wykonać `npm ci` jak wyżej. Dochodzi druga strona, `config/production/sites/kalmed.json`: osiem wejść na `https://kalmed.co.uk` w każdym przejściu, bez nowych adresów wychodzących poza tę stronę. Minuty zegara, limit czasu i sekrety bez zmian. Po wysyłce: jedno przejście próbne z pomiarem (krok 4 niżej, osobny katalog stanu) i zapis czasu całego przejścia w `HANDOVER.md`; z laptopa sama strona kalmed.co.uk zajmowała ok. 5 s. Gdy zapora kalmed.co.uk zatrzyma ruch z maszyny, monitor zgłosi „monitor zablokowany” – wyjątek dodaje właściciel. Stan wysyłki: `HANDOVER.md` repozytorium.
+
 ## Pierwsza instalacja (wszystkie kroki wykonane 04.12.2026)
 
 Wszystko jako `kalmedmon`, poza minutami 58–02. W każdej sesji najpierw: `export TMPDIR=$HOME/tmp PATH=$HOME/node/bin:$PATH; mkdir -p $TMPDIR`.

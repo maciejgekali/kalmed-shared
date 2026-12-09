@@ -9,13 +9,14 @@ import { join } from 'node:path';
 import { after, before, beforeEach, test } from 'node:test';
 import { compareVersions, generatorVersion } from '../lib/wordpress.mjs';
 import { normalizeSite, runMonitor } from '../monitor.mjs';
+import { FRESH_PARAM, freshAddress } from '../scenarios/pages.mjs';
 
 const TOKEN = 'TEST-TOKEN-123';
 const MAIL_TOKEN = 'MAIL-TOKEN-456';
 // mail: what the status address of the KAL-Med Mail plugin answers; null = the site has no such address (404).
 // wp: the WordPress side; null = the pages state no version and the "wordpress.org" of the tests answers 404.
 //   { installed, productInstalled (product pages only, as from a cache), latest, released (ISO time), apiStatus, apiText }
-const fake = { mode: 'ok', extraCss: false, slowMs: 0, telegramStatus: 200, messages: [], pings: [], pingBodies: [], trackerHits: 0, secretSeen: [], mail: null, mailSeen: [], wp: null, wpSeen: [] };
+const fake = { mode: 'ok', extraCss: false, slowMs: 0, telegramStatus: 200, messages: [], pings: [], pingBodies: [], trackerHits: 0, secretSeen: [], mail: null, mailSeen: [], wp: null, wpSeen: [], contactSeen: [] };
 let server;
 let tracker;
 let base;
@@ -129,6 +130,11 @@ before(async () => {
         const script = fake.mode === 'checkout-scripts-dead' ? '' : `<script>fetch('${lang}/?wc-ajax=update_order_review', { method: 'POST' });</script>`;
         return send(200, html(`<form class="checkout"><input type="hidden" name="woocommerce-process-checkout-nonce" value="n"><button type="button" id="place_order">Kupuję i płacę</button></form>${script}`));
       }
+      if (path === '/kontakt/') {
+        fake.contactSeen.push(req.url);
+        // A site broken behind its page cache: the stored copy still answers, a new address reaches the broken site.
+        if (fake.mode === 'broken-behind-cache' && url.searchParams.has(FRESH_PARAM)) return send(500, FATAL_PAGE);
+      }
       if (path === '/kontakt/') return send(200, html(fake.mode === 'contact-broken' ? '<header id="top">KAL-Med</header><h1>Kontakt</h1>' : '<header id="top">KAL-Med</header><h1>Kontakt</h1><form class="wpcf7-form"><input name="email"></form>'));
       if (path === '/') return send(200, html(`<link rel="stylesheet" href="${trackerBase}/font.css"><header id="top">KAL-Med</header><main>Witamy</main>`));
       return send(404, html('<h1>Nie znaleziono</h1>'));
@@ -139,7 +145,7 @@ before(async () => {
 
 after(() => { server.close(); tracker.close(); });
 
-beforeEach(() => { Object.assign(fake, { mode: 'ok', extraCss: false, slowMs: 0, telegramStatus: 200, messages: [], pings: [], pingBodies: [], trackerHits: 0, secretSeen: [], mail: null, mailSeen: [], wp: null, wpSeen: [] }); });
+beforeEach(() => { Object.assign(fake, { mode: 'ok', extraCss: false, slowMs: 0, telegramStatus: 200, messages: [], pings: [], pingBodies: [], trackerHits: 0, secretSeen: [], mail: null, mailSeen: [], wp: null, wpSeen: [], contactSeen: [] }); });
 
 // The answer of the plugin's status address: all is well unless `over` says otherwise. Times in
 // `over` are seconds before "now" of the site (ago), turned into Unix times here.
@@ -474,6 +480,42 @@ test('site file with a mistake is refused with a clear reason', () => {
   assert.throws(() => normalizeSite('x', { baseUrl: 'https://example.test/', type: 'pages', scenarios: [] }), /baseUrl/);
   assert.throws(() => normalizeSite('x', { baseUrl: 'https://example.test', type: 'nope', scenarios: [] }), /unknown type/);
   assert.throws(() => normalizeSite('x', { baseUrl: 'https://example.test', type: 'woocommerce-purchase', scenarios: [{ label: 'PL' }] }), /productIds/);
+  assert.throws(() => normalizeSite('x', { baseUrl: 'https://example.test', type: 'pages', scenarios: [{ label: 'PL', pages: [{ path: '/', fresh: 'yes' }] }] }), /page \/: fresh must be true or false/);
+});
+
+// --- A page asked for past the page cache of the site.
+
+test('page marked fresh: asked under a new address in every look, so a site broken behind its page cache is seen', async () => {
+  const scenarios = (fresh) => [{ label: 'PL', pages: [{ path: '/', expect: ['header#top'] }, { path: '/kontakt/', expect: ['form.wpcf7-form'], ...(fresh ? { fresh: true } : {}) }] }];
+  fake.mode = 'broken-behind-cache';
+
+  // Without the option the stored copy answers and the failure stays hidden.
+  const plain = setup({ sites: [clinic({ scenarios: scenarios(false) })] });
+  assert.equal(await plain.run(), 0);
+  assert.deepEqual(fake.messages, []);
+  assert.deepEqual(fake.contactSeen, ['/kontakt/']);
+
+  fake.contactSeen = [];
+  const t = setup({ sites: [clinic({ scenarios: scenarios(true) })] });
+  assert.equal(await t.run(), 1);
+  assert.equal(fake.messages.length, 1);
+  assert.match(fake.messages[0], /🔴 Strona testowa: strona nie działa/);
+  assert.match(fake.messages[0], /PL: krok „strona \/kontakt\/ \(bez cache\)” – strona błędu krytycznego WordPressa \(HTTP 500\)/);
+  // The first look and the second one: two addresses, both new.
+  assert.equal(fake.contactSeen.length, 2);
+  for (const seen of fake.contactSeen) assert.match(seen, /^\/kontakt\/\?kalmon=[a-z0-9]+$/);
+  assert.notEqual(fake.contactSeen[0], fake.contactSeen[1]);
+
+  fake.mode = 'ok';
+  assert.equal(await t.run(), 0);
+  assert.match(fake.messages[1], /🟢 Strona testowa: strona znów działa/);
+});
+
+test('fresh address keeps the query and the fragment of the page', () => {
+  assert.match(freshAddress('https://example.test/kontakt/'), /^https:\/\/example\.test\/kontakt\/\?kalmon=[a-z0-9]+$/);
+  assert.match(freshAddress('https://example.test/?lang=en'), /^https:\/\/example\.test\/\?lang=en&kalmon=[a-z0-9]+$/);
+  assert.match(freshAddress('https://example.test/cennik/#badania'), /^https:\/\/example\.test\/cennik\/\?kalmon=[a-z0-9]+#badania$/);
+  assert.notEqual(freshAddress('https://example.test/'), freshAddress('https://example.test/'));
 });
 
 // --- Styling: the page answers, but is shown without (part of) its look.

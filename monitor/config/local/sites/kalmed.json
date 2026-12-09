@@ -1,0 +1,128 @@
+{
+  "name": "Przychodnia KAL-Med (kopia lokalna)",
+  "baseUrl": "http://localhost:8090",
+  "type": "pages",
+  "allowHosts": [],
+  "style": {
+    "minRules": 3200,
+    "checks": [
+      {
+        "selector": ".infinite-container",
+        "property": "max-width",
+        "not": "none"
+      },
+      {
+        "selector": ".infinite-navigation .sf-menu > li",
+        "property": "float",
+        "equals": "left"
+      },
+      {
+        "selector": ".gdlr-core-pbf-wrapper",
+        "property": "position",
+        "equals": "relative"
+      }
+    ]
+  },
+  "scenarios": [
+    {
+      "label": "PL",
+      "locale": "pl-PL",
+      "pages": [
+        {
+          "path": "/",
+          "expect": [
+            "html[lang^='pl']",
+            "h1",
+            ".infinite-navigation .sf-menu",
+            "a[href*='kalmedpro.co.uk/booking']",
+            "footer",
+            "link[rel='stylesheet'][href*='/uploads/gdlr-style-custom.css']"
+          ]
+        },
+        {
+          "path": "/strona-glowna/",
+          "fresh": true,
+          "expect": [
+            "html[lang^='pl']",
+            "h1",
+            ".infinite-navigation .sf-menu",
+            "a[href*='kalmedpro.co.uk/booking']",
+            "form.wpcf7-form",
+            "footer",
+            "link[rel='stylesheet'][href*='/uploads/gdlr-style-custom.css']"
+          ]
+        },
+        {
+          "path": "/strona-glowna/cennik/",
+          "expect": [
+            "h1",
+            ".kalmed-lab-rows",
+            "a[href*='kalmedpro.co.uk/booking']",
+            "footer",
+            "link[rel='stylesheet'][href*='/uploads/gdlr-style-custom.css']"
+          ]
+        },
+        {
+          "path": "/strona-glowna/kontakt/",
+          "expect": [
+            "h1",
+            "form.wpcf7-form",
+            "a[href^='tel:']",
+            "footer",
+            "link[rel='stylesheet'][href*='/uploads/gdlr-style-custom.css']"
+          ]
+        }
+      ]
+    },
+    {
+      "label": "EN",
+      "locale": "en-GB",
+      "pages": [
+        {
+          "path": "/",
+          "expect": [
+            "html[lang^='en']",
+            "h1",
+            ".infinite-navigation .sf-menu",
+            "a[href*='kalmedpro.co.uk/booking']",
+            "footer",
+            "link[rel='stylesheet'][href*='/uploads/gdlr-style-custom.css']"
+          ]
+        },
+        {
+          "path": "/home-page/",
+          "fresh": true,
+          "expect": [
+            "html[lang^='en']",
+            "h1",
+            ".infinite-navigation .sf-menu",
+            "a[href*='kalmedpro.co.uk/booking']",
+            "form.wpcf7-form",
+            "footer",
+            "link[rel='stylesheet'][href*='/uploads/gdlr-style-custom.css']"
+          ]
+        },
+        {
+          "path": "/home-page/services-pricing/",
+          "expect": [
+            "h1",
+            ".kalmed-lab-rows",
+            "a[href*='kalmedpro.co.uk/booking']",
+            "footer",
+            "link[rel='stylesheet'][href*='/uploads/gdlr-style-custom.css']"
+          ]
+        },
+        {
+          "path": "/home-page/contact/",
+          "expect": [
+            "h1",
+            "form.wpcf7-form",
+            "a[href^='tel:']",
+            "footer",
+            "link[rel='stylesheet'][href*='/uploads/gdlr-style-custom.css']"
+          ]
+        }
+      ]
+    }
+  ]
+}

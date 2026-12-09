@@ -4,7 +4,7 @@ Sprawdza z zewnątrz, w **prawdziwej przeglądarce**, czy strony działają tak,
 
 Powstał po awarii sklepu z 03.12.2026: strona główna otwierała się poprawnie, a błąd krytyczny pojawiał się na stronie produktu i w koszyku, więc zwykły monitor „czy strona odpowiada” by go nie zauważył.
 
-**Stan na 04.12.2026:** wersja 2 (przeglądarka, wiele stron, wykrywanie zepsutego stylu) jest napisana i sprawdzona na kopii lokalnej sklepu, łącznie z odtworzoną awarią z 03.12. **Od 04.12.2026, 23:54 UTC monitor działa na maszynie w OVHcloud i co 10 minut (minuty 5, 15, 25…) przechodzi produkcyjny sklep**; alarmy idą przez bota na Telegramie, sygnał życia do healthchecks.io. Warunki maszyny, pomiary, próby odbioru, pliki zegara i obsługa: [`deploy/README.md`](deploy/README.md). Skonfigurowana jest jedna strona: sklep `apteka.kalmed.co.uk`. Plik strony `kalmed.co.uk` dopisze sesja tamtego projektu (decyzja właściciela z 04.12: strona główna i wykrywanie zepsutego stylu). Plan etapów i otwarte sprawy: plik przekazania projektu sklepu (`AGENT_HANDOVER.md`, sekcje 0 i 7).
+**Stan na 04.12.2026:** wersja 2 (przeglądarka, wiele stron, wykrywanie zepsutego stylu) jest napisana i sprawdzona na kopii lokalnej sklepu, łącznie z odtworzoną awarią z 03.12. **Od 04.12.2026, 23:54 UTC monitor działa na maszynie w OVHcloud i co 10 minut (minuty 5, 15, 25…) przechodzi produkcyjny sklep**; alarmy idą przez bota na Telegramie, sygnał życia do healthchecks.io. Warunki maszyny, pomiary, próby odbioru, pliki zegara i obsługa: [`deploy/README.md`](deploy/README.md). Skonfigurowane są dwie strony: sklep `apteka.kalmed.co.uk` i, od wersji 2.4.0 z 09.12.2026, strona przychodni `kalmed.co.uk` (plik strony napisała sesja tamtego projektu; co sprawdza: część „Co sprawdza na kalmed.co.uk”; od kiedy jest na maszynie: `HANDOVER.md` repozytorium). Plan etapów i otwarte sprawy: plik przekazania projektu sklepu (`AGENT_HANDOVER.md`, sekcje 0 i 7).
 
 ## Jak działa
 
@@ -32,6 +32,29 @@ Powstał po awarii sklepu z 03.12.2026: strona główna otwierała się poprawni
 Do tego: błąd serwera (HTTP 500 i wyżej) w dowolnym zapytaniu strony w czasie wizyty przerywa przejście. Dzięki przeglądarce monitor zauważa też awarie, przy których serwer odpowiada poprawnie, ale strona nie działa: przycisk, który przestał reagować, albo skrypty zamówienia, które się nie uruchomiły.
 
 Produkt testowy: lista kilku identyfikatorów na język. Gdy pierwszy zniknie ze sklepu albo skończy się na stanie, monitor bierze następny.
+
+## Co sprawdza na kalmed.co.uk
+
+Strona przychodni nie ma sklepu, więc monitor niczego nie klika: w każdym przejściu otwiera cztery adresy po polsku i cztery po angielsku (rodzaj sprawdzenia `pages`, plik `config/production/sites/kalmed.json`). Zakres wybrał właściciel 09.12.2026: strony główne, cenniki i kontakt w obu językach.
+
+| Krok | Adres PL / EN | Co musi się udać |
+|---|---|---|
+| wejście | `/` | przeglądarka polska trafia na stronę polską, angielska na angielską (przekierowanie robi WordPress przy każdym wejściu, bez cache); jest nagłówek H1, menu, link do rezerwacji online i stopka |
+| strona główna bez cache | `/strona-glowna/`, `/home-page/` z dopiskiem `?kalmon=…` | WordPress buduje stronę w tym przejściu (opis: „Strona pytana z pominięciem cache”); jest formularz kontaktowy |
+| cennik | `/strona-glowna/cennik/`, `/home-page/services-pricing/` | jest sekcja badań laboratoryjnych i link do rezerwacji |
+| kontakt | `/strona-glowna/kontakt/`, `/home-page/contact/` | jest formularz i numer telefonu jako link |
+
+Na każdym z tych adresów działa wykrywanie zepsutego stylu (część niżej) z regułami tej strony:
+
+- co najmniej 3200 reguł CSS (strony mają ich 6400–6800);
+- treść ma ograniczoną szerokość (`.infinite-container`, `max-width` różne od `none`) – tę regułę daje arkusz opcji motywu `uploads/gdlr-style-custom.css`;
+- pozycje menu stoją obok siebie (`float: left`) – arkusz motywu;
+- sekcje kreatora stron mają swój układ (`position: relative`) – arkusz kreatora GoodLayers;
+- strona linkuje arkusz opcji motywu z katalogu `uploads` (wpis `link[…gdlr-style-custom.css]` w `expect`). Gdy tego pliku nie ma, motyw po cichu podpina swój arkusz domyślny: strona się nie rozsypuje, ale traci kolory i ustawienia przychodni. Wtedy wiadomość brzmi „strona niekompletna, brak: link[…]”.
+
+Monitor niczego tu nie wysyła: formularz kontaktowy jest tylko szukany na stronie, a rezerwacja online (`kalmedpro.co.uk`, inny serwer) nie jest otwierana. Ślad na stronie: osiem wejść na przejście, z czego cztery docierają do WordPressa (dwa przekierowania z `/` i dwie strony główne bez cache), pozostałe podaje cache serwera.
+
+Kiedy trzeba poprawić plik strony: zmiana adresu którejś z sześciu stron, usunięcie formularza ze strony głównej albo kontaktu, zmiana klasy `kalmed-lab-rows` w cenniku, wyłączenie w Polylangu wykrywania języka przeglądarki, wymiana motywu. Sama zmiana treści, kolorów albo szerokości strony alarmu nie budzi.
 
 ## Zepsuty styl
 
@@ -66,7 +89,7 @@ Każde przejście zostawia w sklepie jedną sesję gościa z koszykiem na język
 | `lib/wordpress.mjs` | wersja WordPressa strony i najnowsze wydanie: wiadomość o nowym wydaniu i o zmianie wersji, wiersz „WordPress” w raporcie porannym |
 | `tools/style-report.mjs` | pomocnik do pisania reguł stylu: pokazuje arkusze, liczbę reguł CSS i wygląd wskazanych elementów |
 | `config/production/` | ustawienia dla produkcji: `settings.json` i jeden plik na stronę w `sites/` |
-| `config/local/` | to samo dla kopii lokalnej sklepu (`http://localhost:8080`) |
+| `config/local/` | to samo dla kopii lokalnych: sklep (`http://localhost:8080`) i kalmed.co.uk (`http://localhost:8090`); jedną stronę wybiera `--only apteka` albo `--only kalmed` |
 | `tests/monitor.test.mjs` | testy w prawdziwej przeglądarce z atrapą sklepu, Telegrama i healthchecks.io |
 | `deploy/` | maszyna docelowa: warunki uzgodnione z Trade-AI, kroki instalacji i obsługa (`README.md`), pliki zegara systemd, skrypt wysyłki kodu `push-to-server.sh` |
 | `NOTE_FOR_TRADE_AI_SESSION.md` | prośba do sesji Trade-AI z 04.12.2026 (wymagania wobec maszyny); odpowiedź jest streszczona w `deploy/README.md` |
@@ -104,7 +127,22 @@ Witryna bez sklepu:
 
 - `allowHosts`: dodatkowe adresy, z których strona ładuje własne pliki (np. osobny adres na obrazki). Wszystko inne jest blokowane.
 - `expect`: selektory CSS elementów, które muszą być na stronie.
+- `"fresh": true` przy stronie (tylko rodzaj `pages`): strona jest pytana z pominięciem cache – opis niżej.
 - Nowy rodzaj sprawdzenia (np. formularz rezerwacji) to nowy plik w `scenarios/` i jeden wpis w `SCENARIOS` na początku `monitor.mjs`.
+
+### Strona pytana z pominięciem cache (`"fresh": true`, od wersji 2.4.0)
+
+Cache stron przed witryną (Dynamic Cache SiteGround, Cloudflare) podaje zapamiętaną kopię także wtedy, gdy WordPress za nim już nie działa. Monitor, który otwiera tylko zapamiętane strony, widziałby wtedy „wszystko w porządku”, a błąd zobaczyłby każdy, kto trafia na stronę, której cache jeszcze nie ma albo której nie zapamiętuje (na kalmed.co.uk na przykład wejście na adres główny `/`).
+
+Strona z `"fresh": true` jest w każdym podejściu pytana pod adresem z nowym dopiskiem `?kalmon=<losowe>`, którego cache jeszcze nie zna, więc odpowiedź buduje sama witryna. W wiadomościach krok nazywa się wtedy „strona /adres/ (bez cache)”.
+
+```json
+{ "path": "/strona-glowna/", "fresh": true, "expect": ["h1", "footer"] }
+```
+
+- Dopisek działa tam, gdzie cache traktuje nieznany parametr adresu jako osobną stronę. Dla Dynamic Cache SiteGround sprawdzone 09.12.2026 na kalmed.co.uk: pierwszy adres z nowym dopiskiem daje `x-proxy-cache: MISS`.
+- Każda taka strona to jedno pełne zbudowanie strony przez WordPressa na przejście (144 na dobę), więc oznacza się nią jedną albo dwie strony, nie wszystkie. Tę samą stronę warto mieć na liście także bez `fresh`: wtedy monitor widzi i to, co dostaje zwykły odwiedzający, i to, czy witryna za cache żyje.
+- Sklep tego nie potrzebuje: koszyk i strona zamówienia nigdy nie są w cache.
 
 ### Reguły stylu (blok `style`)
 
@@ -216,6 +254,18 @@ npm test
 - `--only <nazwa>`: tylko jedna strona.
 - `--state-dir <katalog>`: gdzie program pamięta, czy trwa awaria, i gdzie zapisuje zrzuty ekranu (domyślnie `var/` w katalogu ustawień; nie jest śledzony przez Git).
 - Kod wyjścia: 0 – wszystkie strony działają; 1 – awaria potwierdzona i zgłoszona; 2 – monitor nie mógł zrobić swojego (przeglądarka się nie uruchomiła, brak internetu, wiadomość niewysłana, zabrakło czasu na część sprawdzeń).
+
+## Co sprawdzono 09.12.2026 (kalmed.co.uk i strona bez cache, wersja 2.4.0)
+
+Sesja projektu kalmed.co.uk, laptop właściciela (Windows, Node.js 24.22.3).
+
+- 61 testów automatycznych przechodzi: 59 wcześniejszych bez zmian i 2 nowe (strona z `fresh` pytana pod nowym adresem w każdym podejściu – witryna zepsuta za swoim cache jest zgłaszana, a bez tej opcji zapamiętana kopia awarię zasłania; adres z dopiskiem zachowuje parametry i kotwicę). Błędna wartość `fresh` w pliku strony jest odrzucana.
+- Kopia lokalna kalmed.co.uk (`--config-dir config/local --only kalmed --dry-run`): oba języki przechodzą, 4–5 s na język, najmniej 6404 reguły CSS na stronie.
+- Produkcja kalmed.co.uk w trybie próbnym z laptopa, trzy przejścia: oba języki przechodzą, ok. 2 s na język, najmniej 6408 reguł CSS. Cloudflare i SiteGround nie zatrzymały przeglądarki monitora uruchomionej z laptopa.
+- Zepsuty styl na kopii lokalnej, na prawdziwych plikach (po próbie plik przywrócony, suma kontrolna zgodna): pusty arkusz opcji motywu `uploads/gdlr-style-custom.css` → „strona wyświetla się bez stylu albo ze zepsutym stylem … `.infinite-container` … max-width = none”; ten sam plik usunięty → motyw podpina arkusz domyślny, a monitor zgłasza „strona niekompletna, brak: link[…gdlr-style-custom.css]”. Bez wpisu o tym linku w `expect` usunięty plik przechodził niezauważony (6248 reguł, wszystkie reguły stylu spełnione).
+- Adres z nowym dopiskiem omija cache serwera: `curl` na `https://kalmed.co.uk/strona-glowna/?kalmon=<nowe>` dał `x-proxy-cache: MISS`, powtórzony `HIT`.
+- **Nie sprawdzono:** prawdziwej awarii WordPressa za cache na produkcji (tylko atrapa w testach); czy zapora przepuszcza ruch z maszyny w OVHcloud do kalmed.co.uk co 10 minut (z laptopa przepuszcza); czasu całego przejścia obu stron na maszynie – oba punkty przy pierwszym przejściu próbnym na maszynie, wynik w `HANDOVER.md`.
+- Arkusz `fonts.googleapis.com` (czcionki Lato i Roboto, podpinany na stronach głównych) jest blokowany jak każdy obcy adres i wymieniany w dzienniku jako niesprawdzany; nie jest dopisany do `allowHosts`.
 
 ## Co sprawdzono 07.12.2026 (wersja WordPressa, wersja 2.3.0)
 
