@@ -170,6 +170,8 @@ Doświadczenie z 04.12.2026: edytor przerwany bez zapisu zostawia wpisy w pliku 
 
 **Sklep, 07.12.2026:** token utworzony drogą A ok. 09:40 UTC, skrót w kodzie sklepu od 09:51 UTC, wysyłka we wtyczce włączona ok. 10:20 UTC, blok `mail` na maszynie od 10:47 UTC (commit `f587675`), pierwsze przejście z odczytem poczty 10:55 UTC `OK`. Plik sekretów ma teraz cztery wiersze.
 
+**kalmed.co.uk, 09.12.2026:** token utworzony drogą A ok. 15:29 UTC (zmienna `KALMED_MONITOR_MAIL_TOKEN_KALMED`), skrót w kodzie strony (moduł `mail-monitor.php` jej własnej wtyczki) od 15:29 UTC, blok `mail` na maszynie od ok. 16:06 UTC (commit `ae71256`), pierwsze przejście z odczytem poczty 16:15 UTC `OK`. Plik sekretów ma teraz pięć wartości (i wiersz komentarza). Przed wysyłką bloku sprawdzono odczytem stanu z maszyny, że kontrola godzinna wtyczki jest zaplanowana (`check.next` z liczbą); bez tego monitor po 150 minutach zgłasza „kontrola połączenia co godzinę nie wykonała się ani razu”.
+
 **Uwaga do kolejności:** blok `mail` dodaje się dopiero po włączeniu wysyłki we wtyczce strony. Monitor zgłasza „wysyłka przez Microsoft 365 jest wyłączona” już przy pierwszym przejściu.
 
 Strona z blokiem `mail` w swoim pliku potrzebuje na maszynie czwartej wartości w pliku sekretów: tokenu, po którym wtyczka KAL-Med Mail tej strony wpuszcza monitor. Dwie drogi:
