@@ -45,12 +45,58 @@ if ($mbx.PrimarySmtpAddress -ne $Mailbox) {
 }
 
 # 2. Wskaznik na aplikacje w Exchange Online.
+#    Exchange zna aplikacje pod jej "Object ID" ze strony Enterprise application. Gdy podany -ObjectId
+#    jest inny niz zapisany w Exchange (np. skopiowany ze strony App registration), wyszukanie po nim
+#    nic nie znajduje, a New-ServicePrincipal odmawia: "can't use ExternalDirectoryObjectId ... because
+#    it's already used" (tak bylo 2026-12-12 przy drugiej skrzynce dla tej samej aplikacji). Dlatego
+#    przed utworzeniem wskaznika szukamy aplikacji po client ID i bierzemy Object ID zapisany w Exchange.
+function Get-ExchangeObjectId($servicePrincipal) {
+    # Nowsze wersje modulu podaja wlasciwosc ObjectId, starsze ServiceId.
+    foreach ($name in 'ObjectId', 'ServiceId') {
+        $prop = $servicePrincipal.PSObject.Properties[$name]
+        if ($prop -and "$($prop.Value)" -ne "") { return "$($prop.Value)" }
+    }
+    return ""
+}
+
 $sp = Get-ServicePrincipal -Identity $ObjectId -ErrorAction SilentlyContinue
-if (-not $sp) {
-    New-ServicePrincipal -AppId $AppId -ObjectId $ObjectId -DisplayName $Label | Out-Null
-    Write-Host "Utworzono wskaznik aplikacji w Exchange Online."
-} else {
+if ($sp) {
     Write-Host "Wskaznik aplikacji juz istnieje."
+} else {
+    $known = @(Get-ServicePrincipal)
+    $sameApp = @($known | Where-Object { "$($_.AppId)" -eq $AppId })
+    $swapped = @($known | Where-Object { "$($_.AppId)" -eq $ObjectId })
+    if ($sameApp.Count -eq 1) {
+        $existingId = Get-ExchangeObjectId $sameApp[0]
+        if ($existingId -eq "") {
+            throw "Aplikacja o client ID $AppId jest juz zapisana w Exchange Online, ale nie da sie odczytac jej Object ID. Przerwano - nic nie zostalo zmienione. Przekaz ten komunikat agentowi."
+        }
+        Write-Host ""
+        Write-Host "UWAGA: aplikacja o tym client ID jest juz zapisana w Exchange Online pod innym Object ID."
+        Write-Host ("  nazwa w Exchange:      {0}" -f $sameApp[0].DisplayName)
+        Write-Host ("  Object ID w Exchange:  {0}" -f $existingId)
+        Write-Host ("  podany -ObjectId:      {0}" -f $ObjectId)
+        Write-Host "Podany numer nie pochodzi ze strony 'Enterprise application' tej aplikacji."
+        Write-Host "Dalej uzywam numeru zapisanego w Exchange."
+        Write-Host ""
+        $ObjectId = $existingId
+    } elseif ($sameApp.Count -gt 1) {
+        throw "W Exchange Online jest wiecej niz jeden wskaznik aplikacji o client ID $AppId. Przerwano - nic nie zostalo zmienione. Przekaz ten komunikat agentowi."
+    } elseif ($swapped.Count -gt 0) {
+        throw "Numery wygladaja na zamienione: wartosc podana jako -ObjectId jest w Exchange Online numerem client ID aplikacji '$($swapped[0].DisplayName)'. Przerwano - nic nie zostalo zmienione. Uruchom polecenie z numerami w odwrotnej kolejnosci."
+    } else {
+        try {
+            New-ServicePrincipal -AppId $AppId -ObjectId $ObjectId -DisplayName $Label | Out-Null
+        } catch {
+            Write-Host ""
+            Write-Host "Exchange odmowil utworzenia wskaznika aplikacji. Nic nie zostalo zmienione."
+            Write-Host "Wskazniki aplikacji zapisane dzis w Exchange Online (same nazwy i numery, bez hasel):"
+            $known | Format-Table DisplayName, AppId, ObjectId -AutoSize | Out-String | Write-Host
+            Write-Host "Skopiuj agentowi caly ten wynik razem z bledem ponizej."
+            throw
+        }
+        Write-Host "Utworzono wskaznik aplikacji w Exchange Online."
+    }
 }
 
 # 2a. Organizacja musi miec wlaczone "dostosowywanie" (Enable-OrganizationCustomization), inaczej
@@ -116,12 +162,14 @@ if (-not $assignment) {
 }
 
 # 5. Sprawdzenie. Oczekiwany wynik: InScope = True dla skrzynki nadawczej, False dla kazdej innej.
+#    Aplikacja z prawem do dwoch skrzynek ma dwa przypisania, wiec wynik ma dwa wiersze: skrzynka
+#    jest dozwolona, gdy InScope = True stoi w wierszu jej zakresu (kolumna AllowedResourceScope).
 Write-Host ""
-Write-Host "Sprawdzenie dla $Mailbox (oczekiwane InScope = True):"
+Write-Host "Sprawdzenie dla $Mailbox (oczekiwane InScope = True w wierszu zakresu '$Label'; inne wiersze moga miec False):"
 Test-ServicePrincipalAuthorization -Identity $ObjectId -Resource $Mailbox | Format-Table RoleName, GrantedPermissions, AllowedResourceScope, InScope -AutoSize
 
 if ($OtherMailbox -ne "") {
-    Write-Host "Sprawdzenie dla $OtherMailbox (oczekiwane InScope = False):"
+    Write-Host "Sprawdzenie dla $OtherMailbox (oczekiwane InScope = False w kazdym wierszu):"
     Test-ServicePrincipalAuthorization -Identity $ObjectId -Resource $OtherMailbox | Format-Table RoleName, GrantedPermissions, AllowedResourceScope, InScope -AutoSize
 }
 

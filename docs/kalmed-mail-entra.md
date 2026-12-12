@@ -57,6 +57,8 @@ Oczekiwany koniec wyniku:
 
 Jeśli skrypt zatrzyma się z komunikatem, skopiuj go agentowi w całości. Skrypt można uruchomić ponownie: to, co już istnieje, pomija.
 
+**Druga skrzynka dla tej samej aplikacji** (np. newsletter kalmed.co.uk z `rejestracja@kalmed.co.uk`): to samo polecenie z drugą skrzynką w `-Mailbox` i **nową nazwą** w `-Label` (nazwa zakresu musi być inna niż przy pierwszej skrzynce). Wynik sprawdzenia ma wtedy dwa wiersze – po jednym na zakres – i skrzynka jest dozwolona, gdy `InScope` = `True` stoi w wierszu jej zakresu. Gdy podany Object ID nie jest tym, pod którym Exchange zna aplikację (łatwo skopiować numer ze strony „App registration” zamiast „Enterprise application”), skrypt od 2026-12-12 sam znajduje aplikację po client ID, wypisuje oba numery i używa właściwego.
+
 Zmiana uprawnień zaczyna działać po 30 minutach do 2 godzin (tak podaje Microsoft). Na kalmed.co.uk wiadomość próbna przeszła niedługo po zakończeniu skryptu.
 
 **Jak to przebiegło na kalmed.co.uk (2026-12-01):** organizacja nie miała włączonego dostosowywania Exchange (`Enable-OrganizationCustomization`), więc skrypt trzeba było raz uruchomić z dodatkowym przełącznikiem `-EnableCustomization`, a potem odczekać około dwóch godzin, zanim Exchange pozwolił utworzyć zakres (w tym czasie skrypt pisał „POCZEKAJ” i niczego nie zmieniał). Dostosowywanie jest ustawieniem całej organizacji i jest już włączone, więc przy sklepie ten krok i to czekanie nie będą potrzebne.
