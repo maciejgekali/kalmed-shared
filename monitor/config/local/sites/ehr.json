@@ -16,7 +16,8 @@
   "scenarios": [
     {
       "label": "rezerwacja",
-      "locale": "en-GB"
+      "locale": "en-GB",
+      "clinic": "Laboratory Tests"
     }
   ]
 }

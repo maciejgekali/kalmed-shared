@@ -76,7 +76,13 @@ Aplikacja EHR przychodni nie jest WordPressem (Next.js w Google Cloud, osobny pr
 
 **Tu monitor się zatrzymuje.** Niczego nie wpisuje i nie naciska przycisku wysyłki kodu. Kod weryfikacyjny, tymczasowa blokada terminu w kalendarzu i e-mail powstają w aplikacji dopiero po sprawdzeniu „czy jesteś człowiekiem” (Cloudflare Turnstile) na tym formularzu. Skrypt tego sprawdzenia przychodzi z innego adresu i jest w przeglądarce monitora zablokowany jak każdy obcy adres. Przejście zostawia więc w aplikacji same odczyty: pobranie listy przychodni i jedno pobranie kalendarza na każdego sprawdzanego specjalistę i miesiąc. W kalendarzu przychodni nic nie powstaje.
 
-Specjalista bez wolnego terminu to zwykła sytuacja (komplet pacjentów, urlop), więc monitor sprawdza następny miesiąc (`months`, domyślnie 2), a potem następnego specjalistę w kolejności ze strony (`maxPractitioners`, domyślnie 8); dla każdego otwiera stronę od nowa. Gdy żaden nie ma wolnego terminu, zgłasza „brak wolnego terminu” – pacjent nie może wtedy niczego zarezerwować. Wyłącznik: `"noFreeSlot": "ok"` w scenariuszu pliku strony.
+**Tylko jedna przychodnia: „Laboratory Tests” (decyzja właściciela z 15.12.2026: „bot tylko sprawdza klinikę badań laboratoryjnych – oszczędzimy koszta i czas pracy bota”).** Plik strony ma `"clinic": "Laboratory Tests"`, więc monitor klika tę przychodnię i jej specjalistów, a pozostałych przychodni nie dotyka. Powód: każde pobranie kalendarza każe aplikacji przeczytać z bazy wszystkie wizyty danego specjalisty (od kilkunastu do ponad pięciu tysięcy dokumentów), a to kosztuje. Dnia 15.12.2026 ta przychodnia miała jednego specjalistę (tylko wizyty w przychodni, bez wyboru trybu), ok. 1 070 dokumentów na pobranie kalendarza; pierwsza przychodnia z listy – ponad 5 000. Skutki tego wyboru:
+
+- Awaria wspólna dla całej rezerwacji (strona, lista przychodni, kalendarz, formularz) jest widoczna tak samo. Kłopot jednej innej przychodni (np. specjalista bez usług albo bez godzin pracy) nie jest.
+- Gdy przychodnia zniknie z rezerwacji albo ktoś zmieni jej nazwę, monitor zgłosi „rezerwacja nie ma przychodni „Laboratory Tests” (wyłączona albo zmieniona nazwa)” – wtedy trzeba poprawić `clinic` w pliku strony (nazwa bez rozróżniania wielkości liter albo identyfikator przychodni).
+- Bez `clinic` monitor szedłby przez przychodnie w kolejności ze strony.
+
+Specjalista bez wolnego terminu to zwykła sytuacja (komplet pacjentów, urlop), więc monitor sprawdza następny miesiąc (`months`, domyślnie 2), a potem następnego specjalistę tej przychodni w kolejności ze strony (`maxPractitioners`, domyślnie 8); dla każdego otwiera stronę od nowa. Gdy żaden nie ma wolnego terminu, zgłasza „brak wolnego terminu” – pacjent nie może wtedy zarezerwować badań. Wyłącznik: `"noFreeSlot": "ok"` w scenariuszu pliku strony.
 
 Elementy strony monitor znajduje po znacznikach `data-testid="booking-…"` w kodzie aplikacji (lista: `defaults.selectors` w `scenarios/online-booking.mjs`; plik strony może je podmienić w `selectors`). Zmiana tych znaczników albo kolejności ekranów rezerwacji wymaga poprawki scenariusza.
 
@@ -90,7 +96,7 @@ Czego to **nie** sprawdza: samego sprawdzenia „czy jesteś człowiekiem”, wy
 
 Token: zmienna `KALMED_MONITOR_MAIL_TOKEN_EHR` na maszynie; aplikacja zna tylko jego skrót (`lib/monitoring/status-token.ts` w projekcie EHR). Bez tokenu w aplikacji adres odpowiada 404, ze złym albo bez tokenu w zapytaniu 403.
 
-Ślad w aplikacji: jedno wejście na `/booking`, dwa do kilku odczytów `/api/public/schedule` i jeden odczyt stanu poczty na przejście. Aplikacja wpuszcza ruch tylko z Europy i USA (blokada krajów w jej `proxy.ts`); maszyna monitora jest w Europie.
+Ślad w aplikacji: jedno wejście na `/booking`, dwa odczyty `/api/public/schedule` (lista przychodni i kalendarz; trzy, gdy wolny termin jest dopiero w następnym miesiącu) i jeden odczyt stanu poczty na przejście. Aplikacja wpuszcza ruch tylko z Europy i USA (blokada krajów w jej `proxy.ts`); maszyna monitora jest w Europie.
 
 ## Zepsuty styl
 
@@ -169,11 +175,11 @@ Rezerwacja online aplikacji EHR (opis: „Co sprawdza na kalmedpro.co.uk (EHR)�
   "name": "Nazwa w wiadomościach",
   "baseUrl": "https://adres-bez-ukośnika-na-końcu",
   "type": "online-booking",
-  "scenarios": [ { "label": "rezerwacja", "locale": "en-GB" } ]
+  "scenarios": [ { "label": "rezerwacja", "locale": "en-GB", "clinic": "Laboratory Tests" } ]
 }
 ```
 
-Nieobowiązkowe w scenariuszu: `path` (domyślnie `/booking`), `maxPractitioners` (8), `months` (2), `noFreeSlot` (`"fail"` albo `"ok"`), `selectors` (podmiana pojedynczych selektorów).
+Nieobowiązkowe w scenariuszu: `clinic` (nazwa albo identyfikator jedynej przychodni do przejścia; bez niego wszystkie w kolejności ze strony), `path` (domyślnie `/booking`), `maxPractitioners` (8), `months` (2), `noFreeSlot` (`"fail"` albo `"ok"`), `selectors` (podmiana pojedynczych selektorów).
 
 - `allowHosts`: dodatkowe adresy, z których strona ładuje własne pliki (np. osobny adres na obrazki). Wszystko inne jest blokowane.
 - `expect`: selektory CSS elementów, które muszą być na stronie.
@@ -310,8 +316,8 @@ npm test
 
 Sesja projektu EHR (`C:\Projects\kalmedpro.co.uk`), laptop właściciela (Windows, Node.js 24.22.3).
 
-- 70 testów automatycznych przechodzi: 61 wcześniejszych (jeden rozszerzony) i 9 nowych. Rezerwacja (8, na atrapie strony rezerwacji): przejście do formularza bez wpisywania czegokolwiek i bez zapytania o kod; specjalista bez wolnego terminu (następny miesiąc, następny specjalista); brak wolnego terminu u wszystkich (alarm, wyłącznik `noFreeSlot`, powrót do normy); błąd listy przychodni i kalendarza, martwe skrypty strony; brak przychodni, specjalisty albo usługi; brak formularza i czynny przycisk kodu przy pustym formularzu (przycisk nie jest naciskany); rezerwacja i poczta jednej strony w raporcie porannym; błędny plik strony. Poczta (1 nowy i 1 rozszerzony): własne zwroty w czterech alarmach, błędny blok `wording`.
-- Serwer deweloperski aplikacji EHR na laptopie (`--config-dir config/local --only ehr --dry-run`; pracuje na danych produkcyjnych, monitor tylko czyta): rezerwacja przechodzi do formularza w 3,5 s, pierwszy specjalista miał wolny termin; zrzut ekranu ostatniego kroku pokazuje pusty formularz i nieczynny przycisk. Zapytania przeglądarki do aplikacji w tym przejściu: same `GET /api/public/schedule`. Zablokowane obce adresy: `challenges.cloudflare.com` (sprawdzenie „czy jesteś człowiekiem”) i `storage.googleapis.com` (zdjęcia).
+- 71 testów automatycznych przechodzi: 61 wcześniejszych (jeden rozszerzony) i 10 nowych. Rezerwacja (9, na atrapie strony rezerwacji): przejście do formularza bez wpisywania czegokolwiek i bez zapytania o kod; jedna wskazana przychodnia (inne nie są pytane, brak terminu w niej to alarm, przychodnia, której nie ma, to alarm); specjalista bez wolnego terminu (następny miesiąc, następny specjalista); brak wolnego terminu u wszystkich (alarm, wyłącznik `noFreeSlot`, powrót do normy); błąd listy przychodni i kalendarza, martwe skrypty strony; brak przychodni, specjalisty albo usługi; brak formularza i czynny przycisk kodu przy pustym formularzu (przycisk nie jest naciskany); rezerwacja i poczta jednej strony w raporcie porannym; błędny plik strony. Poczta (1 nowy i 1 rozszerzony): własne zwroty w czterech alarmach, błędny blok `wording`.
+- Serwer deweloperski aplikacji EHR na laptopie (`--config-dir config/local --only ehr --dry-run`; pracuje na danych produkcyjnych, monitor tylko czyta): rezerwacja przychodni „Laboratory Tests” przechodzi do formularza w 3,9 s (przed ograniczeniem do jednej przychodni: 3,5 s u pierwszego specjalisty z listy), aplikacja dostała jedno pobranie kalendarza – specjalisty tej przychodni; zrzut ekranu ostatniego kroku pokazuje pusty formularz i nieczynny przycisk. Zapytania przeglądarki do aplikacji w tym przejściu: same `GET /api/public/schedule`. Zablokowane obce adresy: `challenges.cloudflare.com` (sprawdzenie „czy jesteś człowiekiem”) i `storage.googleapis.com` (zdjęcia).
 - Adres stanu poczty na tym samym serwerze, z prawdziwym Microsoft 365: bez tokenu i ze złym tokenem 403, z dobrym 200 i `Cache-Control: no-store`; monitor odczytał „wysyłka włączona, w kolejce 0, utracone w 24 godz. 0, kontrola OK”.
 - **Nie sprawdzono:** produkcji aplikacji EHR (znaczniki `data-testid` i adres stanu poczty nie są tam jeszcze wdrożone) i maszyny docelowej; liczby reguł CSS strony produkcyjnej (na serwerze deweloperskim 112, dlatego plik strony nie ma bloku `style`); prawdziwego alarmu o EHR na Telegramie.
 

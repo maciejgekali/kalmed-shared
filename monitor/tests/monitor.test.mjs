@@ -1005,6 +1005,36 @@ test('online booking: a specialist without a free time is skipped, the next mont
   assert.deepEqual(fake.messages, []);
 });
 
+test('online booking of one named clinic: only its specialists are tried; a clinic that is gone is an alarm', async () => {
+  // "Laboratory" is the second clinic of the page; its first specialist (b) has no mode to choose.
+  let t = bookingSetup({ clinic: 'laboratory' });
+  assert.equal(await t.run(), 0);
+  assert.deepEqual(fake.bookingSeen, ['start', 'b:m0'], 'the first clinic and its specialist a are never asked for');
+  assert.equal(fake.otpSeen, 0);
+
+  // By id, and with no free time there: the other clinic is not a way out.
+  fake.bookingSeen.length = 0;
+  t = bookingSetup({ clinic: 'k2' });
+  fake.booking = { free: { b: [0, 0] } };
+  assert.equal(await t.run(), 1);
+  // The failed walk is repeated once before the alarm, so the same requests are seen twice.
+  assert.deepEqual(fake.bookingSeen.slice(0, 4), ['start', 'b:m0', 'b:m1', 'start'], 'two months of b, then the page again for c, who has no service');
+  assert.ok(!fake.bookingSeen.some((x) => x.startsWith('a:')), 'specialist a has free days but belongs to the other clinic only');
+  assert.match(fake.messages[0], /brak wolnego terminu: sprawdzono specjalistów: 1, miesięcy kalendarza: 2 \(bez usługi do rezerwacji: 1\)/);
+
+  fake.messages.length = 0;
+  t = bookingSetup({ clinic: 'Radiology' });
+  fake.booking = null;
+  assert.equal(await t.run(), 1);
+  assert.match(fake.messages[0], /rezerwacja: krok „strona rezerwacji” – rezerwacja nie ma przychodni „Radiology” \(wyłączona albo zmieniona nazwa\)/);
+
+  fake.messages.length = 0;
+  t = bookingSetup({ clinic: 'GP' });
+  fake.booking = { clinics: [{ id: 'k1', name: 'GP', practitionerIds: ['zz'] }, BOOKING_CLINICS[1]] };
+  assert.equal(await t.run(), 1);
+  assert.match(fake.messages[0], /przychodnia „GP” nie ma specjalisty z włączoną rezerwacją online/);
+});
+
 test('online booking with no free time at all: alarm that says how much was looked at, unless the site file accepts it', async () => {
   let t = bookingSetup();
   fake.booking = { free: { a: [0, 0], b: [0, 0] } };
@@ -1108,6 +1138,8 @@ test('online-booking scenario with a mistake is refused with a clear reason', ()
   assert.throws(() => normalizeSite('x', site({ maxPractitioners: 0 })), /maxPractitioners/);
   assert.throws(() => normalizeSite('x', site({ months: 2.5 })), /months/);
   assert.throws(() => normalizeSite('x', site({ noFreeSlot: 'maybe' })), /noFreeSlot/);
+  assert.throws(() => normalizeSite('x', site({ clinic: '  ' })), /clinic must be/);
+  assert.throws(() => normalizeSite('x', site({ clinic: 3 })), /clinic must be/);
   assert.throws(() => normalizeSite('x', site({ selectors: { nieznany: 'button' } })), /selector "nieznany"/);
   assert.equal(normalizeSite('x', site({ maxPractitioners: 3, selectors: { clinic: '.clinic' } })).scenarios[0].maxPractitioners, 3);
 });

@@ -1,6 +1,7 @@
 // Scenario "online-booking": an anonymous visitor walks the online booking of the clinic's EHR app
 // (kalmedpro.co.uk/booking) in a real browser: clinic -> specialist -> visit mode -> service ->
-// calendar -> day -> time -> the form with the attendee's details.
+// calendar -> day -> time -> the form with the attendee's details. A site file can name one clinic
+// to walk ("clinic"); without it the clinics are tried in the order of the page.
 // It stops at that form. It types nothing, submits nothing and never asks for the verification
 // code: the code, the temporary hold of the time slot and the e-mail all happen only after the
 // human check of the form, which the monitor cannot pass. So a pass leaves nothing in the calendar.
@@ -18,6 +19,10 @@ export const defaults = {
   // The address the page asks for its data: without parameters the clinics, specialists and
   // services; with practitionerId the working hours and taken times of one specialist.
   dataPath: '/api/public/schedule',
+  // The one clinic to walk, by the name the page shows (or its id); null = every clinic in the
+  // order of the page. One clinic keeps a pass short and cheap: each calendar request makes the
+  // app read that specialist's appointments.
+  clinic: null,
   // A specialist with no free time is normal (fully booked, on leave), so the next one is tried.
   // Each try is a new visit of the page and one calendar request per month looked at.
   maxPractitioners: 8,
@@ -48,6 +53,7 @@ export function validate(sc) {
   for (const key of ['maxPractitioners', 'months']) {
     if (sc[key] !== undefined && !(Number.isInteger(sc[key]) && sc[key] >= 1 && sc[key] <= 24)) throw new Error(`scenario online-booking: ${key} must be a whole number from 1 to 24`);
   }
+  if (sc.clinic !== undefined && sc.clinic !== null && !(typeof sc.clinic === 'string' && sc.clinic.trim())) throw new Error('scenario online-booking: clinic must be the name or the id of a clinic');
   if (sc.noFreeSlot !== undefined && !['fail', 'ok'].includes(sc.noFreeSlot)) throw new Error('scenario online-booking: noFreeSlot must be "fail" or "ok"');
   if (sc.selectors !== undefined) {
     if (!sc.selectors || typeof sc.selectors !== 'object' || Array.isArray(sc.selectors)) throw new Error('scenario online-booking: selectors must be an object');
@@ -75,9 +81,12 @@ function planFor(p) {
 }
 
 // The [clinic, specialist] pairs in the order the page lists them, as positions of their buttons.
-function candidates(data) {
+// With "only" (a clinic's name or id) the pairs of that one clinic.
+const same = (a, b) => String(a ?? '').trim().toLowerCase() === String(b ?? '').trim().toLowerCase();
+function candidates(data, only) {
   const out = [];
   data.clinics.forEach((clinic, clinicAt) => {
+    if (only && !same(clinic.name, only) && !same(clinic.id, only)) return;
     const ids = Array.isArray(clinic.practitionerIds) ? clinic.practitionerIds : [];
     data.practitioners.filter((p) => ids.includes(p.id)).forEach((p, practitionerAt) => {
       // The same specialist listed in a second clinic is the same calendar: not tried twice.
@@ -122,8 +131,16 @@ export async function run({ page, site, sc, h }) {
     return data;
   };
 
-  let list = candidates(await openBooking());
-  if (list.length === 0) throw new StepFailure('site', 'żadna przychodnia nie ma specjalisty z włączoną rezerwacją online');
+  const start = await openBooking();
+  if (opt.clinic && !start.clinics.some((k) => same(k.name, opt.clinic) || same(k.id, opt.clinic))) {
+    throw new StepFailure('site', `rezerwacja nie ma przychodni „${opt.clinic}” (wyłączona albo zmieniona nazwa)`);
+  }
+  let list = candidates(start, opt.clinic);
+  if (list.length === 0) {
+    throw new StepFailure('site', opt.clinic
+      ? `przychodnia „${opt.clinic}” nie ma specjalisty z włączoną rezerwacją online`
+      : 'żadna przychodnia nie ma specjalisty z włączoną rezerwacją online');
+  }
   list = list.slice(0, opt.maxPractitioners);
   let withoutService = 0;
 
