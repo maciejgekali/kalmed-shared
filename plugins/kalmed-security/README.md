@@ -119,7 +119,7 @@ Test zakłada konta `kalmed-2fa-*` (`tests/test-accounts.php`, tylko na `localho
 
 ## Ograniczenia wersji 1.0.0
 
-- Sprawdzona tylko na kopii lokalnej sklepu (WordPress 7.2, WooCommerce 11.3.2, WPML 5.4.2, PHP 8.4, „Two Factor” 0.17.0). Na żadnej produkcji jeszcze nie działała; na kalmed.co.uk nie była uruchomiona.
+- Sprawdzona na kopii lokalnej sklepu (WordPress 7.2, WooCommerce 11.3.2, WPML 5.4.2, PHP 8.4, „Two Factor” 0.17.0). Na produkcji sklepu działa od 2026-12-15 z wyłączonym wymogiem; co tam potwierdzono, a czego nie: `HANDOVER.md` repozytorium. Na kalmed.co.uk nie była uruchomiona.
 - Wymóg z ustawień (opcja `require`) na kopii lokalnej z założenia nie działa, więc test przechodzi tę ścieżkę filtrem `kalmed_security_require_two_factor`. Sam zapis opcji i odmowy są sprawdzone.
 - `Strict-Transport-Security` lokalnie nie jest wysyłany (adres `http`); sprawdzony jest tylko warunek w kodzie.
 - Kod e-mailem zależy od poczty strony. Gdy poczta nie działa, konto bez własnego drugiego etapu nie wejdzie; wtedy pauza awaryjna.
