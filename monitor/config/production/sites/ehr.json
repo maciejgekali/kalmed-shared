@@ -1,0 +1,23 @@
+{
+  "name": "EHR KAL-Med Pro",
+  "baseUrl": "https://kalmedpro.co.uk",
+  "type": "online-booking",
+  "allowHosts": [],
+  "mail": {
+    "tokenEnv": "KALMED_MONITOR_MAIL_TOKEN_EHR",
+    "statusPath": "/api/public/monitor/mail-status",
+    "wording": {
+      "off": "wysyłka przez Microsoft 365 nie jest ustawiona; e-maile aplikacji nie wychodzą (nie ma drogi zapasowej)",
+      "incomplete": "ustawienia Microsoft 365 albo adres nadawcy są niepełne; e-maile aplikacji nie wychodzą (nie ma drogi zapasowej)",
+      "where": "EHR, Settings > Integrations > Email Delivery",
+      "lostWhere": "dziennik wysyłek aplikacji EHR (odczytuje go sesja projektu EHR)"
+    }
+  },
+  "scenarios": [
+    {
+      "label": "rezerwacja",
+      "locale": "en-GB",
+      "clinic": "Laboratory Tests"
+    }
+  ]
+}
