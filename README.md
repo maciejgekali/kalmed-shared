@@ -6,6 +6,7 @@ Wspólne wtyczki WordPress dla stron KAL-Med: [kalmed.co.uk](https://kalmed.co.u
 |---|---|---|
 | KAL-Med Mail (poczta przez Microsoft 365) | `plugins/kalmed-mail/` | która wersja jest na której produkcji: [HANDOVER.md](HANDOVER.md), tabela na górze |
 | KAL-Med Cache (czyszczenie cache stron serwera SiteGround) | `plugins/kalmed-cache/` | jak wyżej |
+| KAL-Med Security (ochrona panelu: logowanie dwuetapowe, lista loginów, nagłówki) | `plugins/kalmed-security/` | jak wyżej; wymaga wtyczki „Two Factor” z wordpress.org, której tu nie ma |
 
 Poza wtyczkami leży tu **monitor stron** (`monitor/`, od 2026-12-03): program Node.js, który w prawdziwej przeglądarce sprawdza z zewnątrz sklep (ścieżka zakupu) i stronę przychodni (strony główne, cenniki, kontakt, styl) i zgłasza awarię na Telegram. Działa na maszynie właściciela w OVHcloud. Opis: [monitor/README.md](monitor/README.md).
 

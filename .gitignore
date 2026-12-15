@@ -6,3 +6,6 @@
 node_modules/
 .tmp/
 var/
+
+# The emergency pause of KAL-Med Security is a file for one server, never for the repository
+plugins/kalmed-security/two-factor-pause.php
