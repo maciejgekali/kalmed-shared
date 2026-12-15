@@ -6,6 +6,8 @@ Powstał po awarii sklepu z 03.12.2026: strona główna otwierała się poprawni
 
 **Stan na 04.12.2026:** wersja 2 (przeglądarka, wiele stron, wykrywanie zepsutego stylu) jest napisana i sprawdzona na kopii lokalnej sklepu, łącznie z odtworzoną awarią z 03.12. **Od 04.12.2026, 23:54 UTC monitor działa na maszynie w OVHcloud i co 10 minut (minuty 5, 15, 25…) przechodzi produkcyjny sklep**; alarmy idą przez bota na Telegramie, sygnał życia do healthchecks.io. Warunki maszyny, pomiary, próby odbioru, pliki zegara i obsługa: [`deploy/README.md`](deploy/README.md). Skonfigurowane są dwie strony: sklep `apteka.kalmed.co.uk` i, od wersji 2.4.0 z 09.12.2026, strona przychodni `kalmed.co.uk` (plik strony napisała sesja tamtego projektu; co sprawdza: część „Co sprawdza na kalmed.co.uk”; od kiedy jest na maszynie: `HANDOVER.md` repozytorium). Plan etapów i otwarte sprawy: plik przekazania projektu sklepu (`AGENT_HANDOVER.md`, sekcje 0 i 7).
 
+**Od wersji 2.5.0 (15.12.2026)** jest trzeci plik strony: aplikacja EHR przychodni `kalmedpro.co.uk` – rezerwacja online przechodzona w przeglądarce i poczta aplikacji (plik strony i rodzaj sprawdzenia napisała sesja projektu EHR). Co sprawdza: część „Co sprawdza na kalmedpro.co.uk (EHR)”; od kiedy jest na maszynie: `HANDOVER.md` repozytorium.
+
 ## Jak działa
 
 - Program `monitor.mjs` (Node.js 20 lub nowszy) steruje przeglądarką Chromium bez okna przez bibliotekę Playwright. Jedno uruchomienie = jedno przejście wszystkich stron po kolei, jedna przeglądarka naraz, potem program się kończy. Uruchamia go zegar systemowy (docelowo co 10 minut).
@@ -58,6 +60,38 @@ Monitor niczego tu nie wysyła: formularz kontaktowy jest tylko szukany na stron
 
 Kiedy trzeba poprawić plik strony: zmiana adresu którejś z sześciu stron, usunięcie formularza ze strony głównej albo kontaktu, zmiana klasy `kalmed-lab-rows` w cenniku, wyłączenie w Polylangu wykrywania języka przeglądarki, wymiana motywu. Sama zmiana treści, kolorów albo szerokości strony alarmu nie budzi.
 
+## Co sprawdza na kalmedpro.co.uk (EHR)
+
+Aplikacja EHR przychodni nie jest WordPressem (Next.js w Google Cloud, osobny projekt `C:\Projects\kalmedpro.co.uk`). Monitor pilnuje w niej dwóch rzeczy, które widzi pacjent: rezerwacji online i poczty. Plik strony: `config/production/sites/ehr.json`, rodzaj sprawdzenia `online-booking` (`scenarios/online-booking.mjs`). Napisała je sesja projektu EHR 15.12.2026 na polecenie właściciela.
+
+**Rezerwacja online (`/booking`).** W każdym przejściu przeglądarka przechodzi rezerwację tak jak pacjent:
+
+| Krok | Co musi się udać |
+|---|---|
+| strona rezerwacji | strona odpowiada, a jej skrypty pobierają listę przychodni i specjalistów (`/api/public/schedule`); lista nie jest pusta |
+| wybór przychodni, specjalisty, usługi | kliknięcia pokazują kolejne ekrany (wybór trybu wizyty, gdy specjalista ma oba) |
+| kalendarz | aplikacja oddaje terminy specjalisty i rysuje kalendarz; jest dzień z wolną godziną |
+| wybór terminu | kliknięcie dnia pokazuje godziny; kliknięcie godziny i „Next Step” prowadzi dalej |
+| dane pacjenta | jest formularz z danymi pacjenta i przycisk wysyłki kodu, nieczynny przy pustym formularzu |
+
+**Tu monitor się zatrzymuje.** Niczego nie wpisuje i nie naciska przycisku wysyłki kodu. Kod weryfikacyjny, tymczasowa blokada terminu w kalendarzu i e-mail powstają w aplikacji dopiero po sprawdzeniu „czy jesteś człowiekiem” (Cloudflare Turnstile) na tym formularzu. Skrypt tego sprawdzenia przychodzi z innego adresu i jest w przeglądarce monitora zablokowany jak każdy obcy adres. Przejście zostawia więc w aplikacji same odczyty: pobranie listy przychodni i jedno pobranie kalendarza na każdego sprawdzanego specjalistę i miesiąc. W kalendarzu przychodni nic nie powstaje.
+
+Specjalista bez wolnego terminu to zwykła sytuacja (komplet pacjentów, urlop), więc monitor sprawdza następny miesiąc (`months`, domyślnie 2), a potem następnego specjalistę w kolejności ze strony (`maxPractitioners`, domyślnie 8); dla każdego otwiera stronę od nowa. Gdy żaden nie ma wolnego terminu, zgłasza „brak wolnego terminu” – pacjent nie może wtedy niczego zarezerwować. Wyłącznik: `"noFreeSlot": "ok"` w scenariuszu pliku strony.
+
+Elementy strony monitor znajduje po znacznikach `data-testid="booking-…"` w kodzie aplikacji (lista: `defaults.selectors` w `scenarios/online-booking.mjs`; plik strony może je podmienić w `selectors`). Zmiana tych znaczników albo kolejności ekranów rezerwacji wymaga poprawki scenariusza.
+
+Czego to **nie** sprawdza: samego sprawdzenia „czy jesteś człowiekiem”, wysyłki kodu, potwierdzenia rezerwacji i płatności; zdjęć specjalistów (przychodzą z innego adresu).
+
+**Poczta aplikacji (blok `mail`).** Aplikacja wysyła e-maile (kody rezerwacji, potwierdzenia, przypomnienia) przez Microsoft 365 i nie ma drogi zapasowej. Jej adres stanu (`/api/public/monitor/mail-status`) odpowiada w tym samym układzie co wtyczka KAL-Med Mail, więc działa zwykły blok `mail` z własnym `statusPath` i własnymi zwrotami (`wording`). Różnice wobec strony na WordPressie:
+
+- kolejki ponowień nie ma (zawsze 0): wiadomość, której Microsoft nie przyjął, jest od razu „utracona” i zgłaszana raz;
+- kontrola połączenia wykonuje się przy każdym odczycie stanu (aplikacja loguje się do Microsoftu, niczego nie wysyła), nie co godzinę; odmowa (400, 401, 403) jest zgłaszana od razu, brak odpowiedzi po drugim odczycie z rzędu;
+- wyłączona albo niepełna wysyłka znaczy tu, że e-maile nie wychodzą wcale (stąd własne zwroty w pliku strony).
+
+Token: zmienna `KALMED_MONITOR_MAIL_TOKEN_EHR` na maszynie; aplikacja zna tylko jego skrót (`lib/monitoring/status-token.ts` w projekcie EHR). Bez tokenu w aplikacji adres odpowiada 404, ze złym albo bez tokenu w zapytaniu 403.
+
+Ślad w aplikacji: jedno wejście na `/booking`, dwa do kilku odczytów `/api/public/schedule` i jeden odczyt stanu poczty na przejście. Aplikacja wpuszcza ruch tylko z Europy i USA (blokada krajów w jej `proxy.ts`); maszyna monitora jest w Europie.
+
 ## Zepsuty styl
 
 Strona może odpowiadać poprawnie i mieć wszystkie elementy, a mimo to wyglądać jak goły tekst, bo nie wczytał się jej styl. Typowa przyczyna w WordPressie: wtyczka przyspieszająca skleja arkusze stylów w jeden plik w pamięci podręcznej, plik znika, a zapamiętana strona dalej na niego wskazuje. Monitor sprawdza to na **każdej stronie, którą otwiera**, w każdym rodzaju sprawdzenia.
@@ -85,13 +119,14 @@ Każde przejście zostawia w sklepie jedną sesję gościa z koszykiem na język
 | `monitor.mjs` | program: kolejność stron, powtórka, alarmy, sygnał życia |
 | `scenarios/woocommerce-purchase.mjs` | ścieżka zakupu w sklepie WooCommerce |
 | `scenarios/pages.mjs` | sprawdzenie stron witryny bez sklepu (otwiera strony, szuka wymaganych elementów, niczego nie klika) |
+| `scenarios/online-booking.mjs` | rezerwacja online aplikacji EHR: przejście do formularza z danymi pacjenta, bez wpisywania i wysyłania czegokolwiek |
 | `lib/common.mjs` | rozpoznawanie strony błędu i zapory |
 | `lib/style.mjs` | wykrywanie strony bez stylu albo ze zepsutym stylem |
 | `lib/mail.mjs` | odczyt stanu poczty strony (wtyczka KAL-Med Mail), alarm o poczcie, wiersz „Poczta” w raporcie porannym |
 | `lib/wordpress.mjs` | wersja WordPressa strony i najnowsze wydanie: wiadomość o nowym wydaniu i o zmianie wersji, wiersz „WordPress” w raporcie porannym |
 | `tools/style-report.mjs` | pomocnik do pisania reguł stylu: pokazuje arkusze, liczbę reguł CSS i wygląd wskazanych elementów |
 | `config/production/` | ustawienia dla produkcji: `settings.json` i jeden plik na stronę w `sites/` |
-| `config/local/` | to samo dla kopii lokalnych: sklep (`http://localhost:8080`) i kalmed.co.uk (`http://localhost:8090`); jedną stronę wybiera `--only apteka` albo `--only kalmed` |
+| `config/local/` | to samo dla kopii lokalnych: sklep (`http://localhost:8080`), kalmed.co.uk (`http://localhost:8090`) i aplikacja EHR (`http://localhost:3000`, serwer deweloperski projektu EHR); jedną stronę wybiera `--only apteka`, `--only kalmed` albo `--only ehr` |
 | `tests/monitor.test.mjs` | testy w prawdziwej przeglądarce z atrapą sklepu, Telegrama i healthchecks.io |
 | `deploy/` | maszyna docelowa: warunki uzgodnione z Trade-AI, kroki instalacji i obsługa (`README.md`), pliki zegara systemd, skrypt wysyłki kodu `push-to-server.sh` |
 | `NOTE_FOR_TRADE_AI_SESSION.md` | prośba do sesji Trade-AI z 04.12.2026 (wymagania wobec maszyny); odpowiedź jest streszczona w `deploy/README.md` |
@@ -126,6 +161,19 @@ Witryna bez sklepu:
   ]
 }
 ```
+
+Rezerwacja online aplikacji EHR (opis: „Co sprawdza na kalmedpro.co.uk (EHR)”):
+
+```json
+{
+  "name": "Nazwa w wiadomościach",
+  "baseUrl": "https://adres-bez-ukośnika-na-końcu",
+  "type": "online-booking",
+  "scenarios": [ { "label": "rezerwacja", "locale": "en-GB" } ]
+}
+```
+
+Nieobowiązkowe w scenariuszu: `path` (domyślnie `/booking`), `maxPractitioners` (8), `months` (2), `noFreeSlot` (`"fail"` albo `"ok"`), `selectors` (podmiana pojedynczych selektorów).
 
 - `allowHosts`: dodatkowe adresy, z których strona ładuje własne pliki (np. osobny adres na obrazki). Wszystko inne jest blokowane.
 - `expect`: selektory CSS elementów, które muszą być na stronie.
@@ -184,6 +232,7 @@ Nieobowiązkowy blok w pliku strony. Strona musi mieć wtyczkę KAL-Med Mail w w
 
 - `tokenEnv`: nazwa zmiennej środowiskowej z tokenem odczytu stanu tej strony. Sam token jest sekretem maszyny, jak token Telegrama.
 - Nieobowiązkowe: `statusPath` (domyślnie `/wp-json/kalmed-mail/v1/status`), `queueAlarmMinutes` (60), `checkStaleMinutes` (150), `unreadablePasses` (3), `reminderMinutes` (120).
+- Nieobowiązkowe, od wersji 2.5.0: `wording` – własne zwroty dla strony, która nie jest WordPressem z wtyczką KAL-Med Mail, ale odpowiada w tym samym układzie (aplikacja EHR). Klucze: `off` i `incomplete` (co napisać, gdy wysyłka jest wyłączona albo niepełna), `where` (gdzie właściciel znajdzie powód odmowy Microsoftu), `lostWhere` (gdzie są szczegóły utraconej wiadomości). Bez tego bloku zwroty są takie jak dotąd.
 
 Przy każdym przejściu monitor wysyła jedno zwykłe zapytanie (bez przeglądarki) równolegle z pracą przeglądarki, więc przejście nie trwa dłużej. Alarm na Telegram idzie, gdy:
 
@@ -256,6 +305,15 @@ npm test
 - `--only <nazwa>`: tylko jedna strona.
 - `--state-dir <katalog>`: gdzie program pamięta, czy trwa awaria, i gdzie zapisuje zrzuty ekranu (domyślnie `var/` w katalogu ustawień; nie jest śledzony przez Git).
 - Kod wyjścia: 0 – wszystkie strony działają; 1 – awaria potwierdzona i zgłoszona; 2 – monitor nie mógł zrobić swojego (przeglądarka się nie uruchomiła, brak internetu, wiadomość niewysłana, zabrakło czasu na część sprawdzeń).
+
+## Co sprawdzono 15.12.2026 (aplikacja EHR: rezerwacja online i poczta, wersja 2.5.0)
+
+Sesja projektu EHR (`C:\Projects\kalmedpro.co.uk`), laptop właściciela (Windows, Node.js 24.22.3).
+
+- 70 testów automatycznych przechodzi: 61 wcześniejszych (jeden rozszerzony) i 9 nowych. Rezerwacja (8, na atrapie strony rezerwacji): przejście do formularza bez wpisywania czegokolwiek i bez zapytania o kod; specjalista bez wolnego terminu (następny miesiąc, następny specjalista); brak wolnego terminu u wszystkich (alarm, wyłącznik `noFreeSlot`, powrót do normy); błąd listy przychodni i kalendarza, martwe skrypty strony; brak przychodni, specjalisty albo usługi; brak formularza i czynny przycisk kodu przy pustym formularzu (przycisk nie jest naciskany); rezerwacja i poczta jednej strony w raporcie porannym; błędny plik strony. Poczta (1 nowy i 1 rozszerzony): własne zwroty w czterech alarmach, błędny blok `wording`.
+- Serwer deweloperski aplikacji EHR na laptopie (`--config-dir config/local --only ehr --dry-run`; pracuje na danych produkcyjnych, monitor tylko czyta): rezerwacja przechodzi do formularza w 3,5 s, pierwszy specjalista miał wolny termin; zrzut ekranu ostatniego kroku pokazuje pusty formularz i nieczynny przycisk. Zapytania przeglądarki do aplikacji w tym przejściu: same `GET /api/public/schedule`. Zablokowane obce adresy: `challenges.cloudflare.com` (sprawdzenie „czy jesteś człowiekiem”) i `storage.googleapis.com` (zdjęcia).
+- Adres stanu poczty na tym samym serwerze, z prawdziwym Microsoft 365: bez tokenu i ze złym tokenem 403, z dobrym 200 i `Cache-Control: no-store`; monitor odczytał „wysyłka włączona, w kolejce 0, utracone w 24 godz. 0, kontrola OK”.
+- **Nie sprawdzono:** produkcji aplikacji EHR (znaczniki `data-testid` i adres stanu poczty nie są tam jeszcze wdrożone) i maszyny docelowej; liczby reguł CSS strony produkcyjnej (na serwerze deweloperskim 112, dlatego plik strony nie ma bloku `style`); prawdziwego alarmu o EHR na Telegramie.
 
 ## Co sprawdzono 09.12.2026 (kalmed.co.uk i strona bez cache, wersja 2.4.0)
 

@@ -16,7 +16,7 @@ const MAIL_TOKEN = 'MAIL-TOKEN-456';
 // mail: what the status address of the KAL-Med Mail plugin answers; null = the site has no such address (404).
 // wp: the WordPress side; null = the pages state no version and the "wordpress.org" of the tests answers 404.
 //   { installed, productInstalled (product pages only, as from a cache), latest, released (ISO time), apiStatus, apiText }
-const fake = { mode: 'ok', extraCss: false, slowMs: 0, telegramStatus: 200, messages: [], pings: [], pingBodies: [], trackerHits: 0, secretSeen: [], mail: null, mailSeen: [], wp: null, wpSeen: [], contactSeen: [] };
+const fake = { mode: 'ok', extraCss: false, slowMs: 0, telegramStatus: 200, messages: [], pings: [], pingBodies: [], trackerHits: 0, secretSeen: [], mail: null, mailSeen: [], wp: null, wpSeen: [], contactSeen: [], booking: null, bookingSeen: [], otpSeen: 0 };
 let server;
 let tracker;
 let base;
@@ -26,6 +26,67 @@ let closedPort;
 const FATAL_PAGE = '<html><body><div class="wp-die-message"><p>W witrynie wystąpił błąd krytyczny.</p></div></body></html>';
 const CSS = 'header#top{display:flex}body{font-family:Arial}.single_add_to_cart_button{padding:4px}form.wpcf7-form{display:block}';
 const html = (body, stated = fake.wp?.installed) => `<!doctype html><html><head><meta charset="utf-8"><title>Sklep testowy</title>${stated ? `<meta name="generator" content="Wtyczka 9.9.9" />\n<meta name="generator" content="WordPress ${stated}" />` : ''}${fake.mode === 'no-css' ? '' : '<link rel="stylesheet" href="/style.css">'}${fake.extraCss ? '<link rel="stylesheet" href="/extra.css">' : ''}</head><body>${body}</body></html>`;
+
+// The online booking of the tests: a small page that behaves like the booking of the EHR app. It
+// asks /api/public/schedule for its data, shows clinic -> specialist -> mode -> service -> calendar
+// -> time -> the form with the attendee's details, and would ask for the code at /api/public/booking/otp.
+// fake.booking: { clinics, practitioners, free: { <specialist id>: [free days in month 1, month 2] },
+//   startStatus, calendarStatus, deadScripts, sendEnabled, noDetails }
+const BOOKING_PEOPLE = [
+  { id: 'a', lastName: 'A', modeInPerson: true, modeOnline: true, services: [{ id: 's1', name: 'Consultation', visitType: 'Both' }] },
+  { id: 'b', lastName: 'B', modeInPerson: true, modeOnline: false, services: [{ id: 's2', name: 'Blood test', visitType: 'In-Person' }] },
+  { id: 'c', lastName: 'C', modeInPerson: false, modeOnline: true, services: [] },
+];
+const BOOKING_CLINICS = [{ id: 'k1', name: 'GP', practitionerIds: ['a', 'b'] }, { id: 'k2', name: 'Laboratory', practitionerIds: ['b', 'c'] }];
+
+// Runs inside the page.
+function bookingApp(opts) {
+  const app = document.getElementById('app');
+  if (opts.deadScripts) return;
+  let data;
+  let clinic;
+  let person;
+  let month = 0;
+  const show = (markup) => { app.innerHTML = markup; };
+  const fits = (s, mode) => (mode === 'In-Person' ? ['In-Person', 'Both'].includes(s.visitType) : ['Online', 'Both'].includes(s.visitType));
+  const services = (mode) => {
+    const list = person.services.filter((s) => !mode || fits(s, mode));
+    show(list.length ? list.map((s) => `<button data-testid="booking-service">${s.name}</button>`).join('') : '<p>No services available for the selected mode.</p>');
+  };
+  const calendar = async () => {
+    show('<p>loading</p>');
+    const r = await fetch(`/api/public/schedule?practitionerId=${person.id}&startDate=m${month}&endDate=x`);
+    const d = r.ok ? await r.json() : { free: 0 };
+    let days = '';
+    for (let i = 1; i <= 28; i++) days += `<button data-testid="booking-day"${i <= (d.free || 0) ? '' : ' disabled'}>${i}</button>`;
+    show(`<button data-testid="booking-next-month">next</button><div data-testid="booking-calendar">${days}</div><div id="slots"></div>`);
+  };
+  app.addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    const id = b.dataset.testid;
+    if (id === 'booking-clinic') {
+      clinic = data.clinics[Number(b.dataset.at)];
+      show(data.practitioners.filter((p) => clinic.practitionerIds.includes(p.id)).map((p) => `<button data-testid="booking-practitioner" data-id="${p.id}">${p.lastName}</button>`).join(''));
+    } else if (id === 'booking-practitioner') {
+      person = data.practitioners.find((p) => p.id === b.dataset.id);
+      month = 0;
+      if (person.modeInPerson && person.modeOnline) show('<button data-testid="booking-mode" data-mode="In-Person">In-Person Clinic</button><button data-testid="booking-mode" data-mode="Remote">Video Consultation</button>');
+      else services(person.modeInPerson ? 'In-Person' : person.modeOnline ? 'Remote' : null);
+    } else if (id === 'booking-mode') services(b.dataset.mode);
+    else if (id === 'booking-service') calendar();
+    else if (id === 'booking-next-month') { month += 1; calendar(); }
+    else if (id === 'booking-day') document.getElementById('slots').innerHTML = '<button data-testid="booking-slot">09:00 - 09:30</button>';
+    else if (id === 'booking-slot') document.getElementById('slots').insertAdjacentHTML('beforeend', '<button data-testid="booking-next-step">Next Step</button>');
+    else if (id === 'booking-next-step') show(opts.noDetails ? '<p>Something went wrong</p>' : `<div data-testid="booking-details"><input type="text"><input type="email"></div><button data-testid="booking-send-code"${opts.sendEnabled ? '' : ' disabled'}>Require Verification To Book</button>`);
+    else if (id === 'booking-send-code') fetch('/api/public/booking/otp', { method: 'POST', body: '{}' });
+  });
+  fetch('/api/public/schedule').then((r) => (r.ok ? r.json() : null)).then((d) => {
+    if (!d) return show('<p>Booking is not available</p>');
+    data = d;
+    return show(data.clinics.map((c, i) => `<button data-testid="booking-clinic" data-at="${i}">${c.name}</button>`).join(''));
+  });
+}
 
 function listen(handler) {
   return new Promise((done) => {
@@ -101,6 +162,23 @@ before(async () => {
         if (fake.mode === 'first-product-gone' && id === '1') return send(404, html('<h1>Nie znaleziono</h1>'));
         return send(302, '', { location: `${lang}/produkt/p-${id}/` });
       }
+      if (path === '/api/public/schedule') {
+        const b = fake.booking || {};
+        fake.bookingSeen.push(`${url.searchParams.get('practitionerId') || 'start'}${url.searchParams.has('startDate') ? `:${url.searchParams.get('startDate')}` : ''}`);
+        const refuse = (status) => send(status, '{"error":"Internal server error"}', { 'content-type': 'application/json' });
+        if (!url.searchParams.has('practitionerId')) {
+          if (b.startStatus) return refuse(b.startStatus);
+          return json({ clinics: b.clinics ?? BOOKING_CLINICS, practitioners: b.practitioners ?? BOOKING_PEOPLE, settings: {} });
+        }
+        if (b.calendarStatus) return refuse(b.calendarStatus);
+        const month = Number((url.searchParams.get('startDate') || 'm0').slice(1));
+        return json({ blocks: [], appointments: [], free: (b.free?.[url.searchParams.get('practitionerId')] ?? [3])[month] ?? 0 });
+      }
+      if (path === '/api/public/booking/otp') { fake.otpSeen += 1; return json({ success: true }); }
+      if (path === '/booking') {
+        const b = fake.booking || {};
+        return send(200, html(`<header id="top">Rezerwacja</header><div id="app"></div><script src="${trackerBase}/human-check.js"></script><script>(${bookingApp})(${JSON.stringify({ deadScripts: !!b.deadScripts, sendEnabled: !!b.sendEnabled, noDetails: !!b.noDetails })})</script>`));
+      }
       if (path.startsWith('/produkt/')) {
         const id = /p-(\d+)/.exec(path)[1];
         const page = (notice) => html(`${notice}<h1>Produkt ${id}</h1>
@@ -145,7 +223,7 @@ before(async () => {
 
 after(() => { server.close(); tracker.close(); });
 
-beforeEach(() => { Object.assign(fake, { mode: 'ok', extraCss: false, slowMs: 0, telegramStatus: 200, messages: [], pings: [], pingBodies: [], trackerHits: 0, secretSeen: [], mail: null, mailSeen: [], wp: null, wpSeen: [], contactSeen: [] }); });
+beforeEach(() => { Object.assign(fake, { mode: 'ok', extraCss: false, slowMs: 0, telegramStatus: 200, messages: [], pings: [], pingBodies: [], trackerHits: 0, secretSeen: [], mail: null, mailSeen: [], wp: null, wpSeen: [], contactSeen: [], booking: null, bookingSeen: [], otpSeen: 0 }); });
 
 // The answer of the plugin's status address: all is well unless `over` says otherwise. Times in
 // `over` are seconds before "now" of the site (ago), turned into Unix times here.
@@ -852,13 +930,186 @@ test('morning report when the mail status was never read', async () => {
   assert.match(fake.messages[0], /^🟡 Raport poranny 05\.12, 09:05\n.*\nPoczta 127\.0\.0\.1:\d+ – stanu nie udało się odczytać \(HTTP 404\)$/);
 });
 
+test('site whose mail is not the WordPress plugin: its own wording in the alarms, the same layout of the status', async () => {
+  const wording = { off: 'poczta aplikacji nie jest ustawiona', incomplete: 'ustawienia poczty aplikacji są niepełne; e-maile nie wychodzą', where: 'ustawienia aplikacji', lostWhere: 'dziennik wysyłek aplikacji' };
+  const own = () => setup({
+    sites: [shop({ ...onePL, mail: { tokenEnv: 'KALMED_MONITOR_MAIL_TOKEN_SKLEP', wording } })],
+    env: { KALMED_MONITOR_MAIL_TOKEN_SKLEP: MAIL_TOKEN }, settings: { mailRead: { timeoutMs: 2000, retryDelayMs: 10 } },
+  });
+  let t = own();
+  fake.mail = { sending: false, switchedOn: true };
+  assert.equal(await t.run(), 1);
+  assert.match(fake.messages[0], /poczta – ustawienia poczty aplikacji są niepełne; e-maile nie wychodzą\./);
+  assert.doesNotMatch(fake.messages[0], /zwykłą drogą serwera/);
+
+  fake.messages.length = 0;
+  t = own();
+  fake.mail = { sending: false, switchedOn: false };
+  assert.equal(await t.run(), 1);
+  assert.match(fake.messages[0], /poczta – poczta aplikacji nie jest ustawiona\./);
+
+  fake.messages.length = 0;
+  t = own();
+  fake.mail = { checkOk: false, checkStatus: 401, checkFailures: 1 };
+  assert.equal(await t.run(), 1);
+  assert.match(fake.messages[0], /Microsoft nie wydaje stronie tokenu \(HTTP 401; nieudanych kontroli z rzędu: 1\)\. Powód: ustawienia aplikacji\./);
+
+  fake.messages.length = 0;
+  t = own();
+  fake.mail = { lost24: 1, lostAgo: 60 };
+  assert.equal(await t.run(), 0);
+  assert.match(fake.messages[0], /wiadomość nie została wysłana i przepadła .* Szczegóły: dziennik wysyłek aplikacji\.$/);
+});
+
 test('mail block with a mistake is refused with a clear reason', () => {
   const site = (mail) => ({ baseUrl: 'https://example.test', type: 'pages', mail, scenarios: [{ label: 'PL', pages: [{ path: '/' }] }] });
   assert.throws(() => normalizeSite('x', site({})), /mail\.tokenEnv/);
   assert.throws(() => normalizeSite('x', site({ tokenEnv: 'the-token-itself' })), /mail\.tokenEnv/);
   assert.throws(() => normalizeSite('x', site({ tokenEnv: 'T', statusPath: 'wp-json/x' })), /mail\.statusPath/);
   assert.throws(() => normalizeSite('x', site({ tokenEnv: 'T', queueAlarmMinutes: 0 })), /mail\.queueAlarmMinutes/);
+  assert.throws(() => normalizeSite('x', site({ tokenEnv: 'T', wording: 'tekst' })), /mail\.wording must be an object/);
+  assert.throws(() => normalizeSite('x', site({ tokenEnv: 'T', wording: { nieznane: 'tekst' } })), /mail\.wording\.nieznane/);
+  assert.throws(() => normalizeSite('x', site({ tokenEnv: 'T', wording: { off: '' } })), /mail\.wording\.off/);
   assert.equal(normalizeSite('x', site({ tokenEnv: 'KALMED_MONITOR_MAIL_TOKEN_X' })).mail.tokenEnv, 'KALMED_MONITOR_MAIL_TOKEN_X');
+});
+
+// --- Online booking of the EHR app: walked up to the form with the attendee's details, never further.
+
+const ehr = (sc = {}, overrides = {}) => normalizeSite('ehr', {
+  name: 'EHR testowy', baseUrl: base, type: 'online-booking', scenarios: [{ label: 'rezerwacja', ...sc }], ...overrides,
+});
+const bookingSetup = (sc) => setup({ sites: [ehr(sc)] });
+
+test('online booking that works: walked to the details form, nothing typed, the code never asked for', async () => {
+  const t = bookingSetup();
+  assert.equal(await t.run(), 0);
+  assert.deepEqual(fake.messages, []);
+  assert.deepEqual(fake.pings, ['/hc/abc']);
+  assert.match(t.logLines.at(-1), /OK: EHR testowy: rezerwacja OK /);
+  assert.deepEqual(fake.bookingSeen, ['start', 'a:m0'], 'one visit of the page and one calendar request');
+  assert.equal(fake.otpSeen, 0, 'the verification code must never be asked for');
+  assert.equal(fake.trackerHits, 0, 'the human check comes from another host and stays blocked');
+});
+
+test('online booking: a specialist without a free time is skipped, the next month and the next specialist are looked at', async () => {
+  let t = bookingSetup();
+  fake.booking = { free: { a: [0, 2] } };
+  assert.equal(await t.run(), 0);
+  assert.deepEqual(fake.bookingSeen, ['start', 'a:m0', 'a:m1'], 'the free day is in the second month');
+
+  fake.bookingSeen.length = 0;
+  t = bookingSetup();
+  fake.booking = { free: { a: [0, 0] } };
+  assert.equal(await t.run(), 0);
+  assert.deepEqual(fake.bookingSeen, ['start', 'a:m0', 'a:m1', 'start', 'b:m0'], 'the second specialist has no mode to choose and a free day');
+  assert.deepEqual(fake.messages, []);
+});
+
+test('online booking with no free time at all: alarm that says how much was looked at, unless the site file accepts it', async () => {
+  let t = bookingSetup();
+  fake.booking = { free: { a: [0, 0], b: [0, 0] } };
+  assert.equal(await t.run(), 1);
+  assert.match(fake.messages[0], /🔴 EHR testowy: rezerwacja online nie działa/);
+  assert.match(fake.messages[0], /rezerwacja: krok „kalendarz” – brak wolnego terminu: sprawdzono specjalistów: 2, miesięcy kalendarza: 2 \(bez usługi do rezerwacji: 1\)/);
+
+  fake.messages.length = 0;
+  t = bookingSetup({ maxPractitioners: 1, months: 1 });
+  assert.equal(await t.run(), 1);
+  assert.match(fake.messages[0], /brak wolnego terminu: sprawdzono specjalistów: 1, miesięcy kalendarza: 1$/m);
+
+  fake.messages.length = 0;
+  t = bookingSetup({ noFreeSlot: 'ok' });
+  assert.equal(await t.run(), 0);
+  assert.deepEqual(fake.messages, []);
+
+  // Back to normal after an alarm: one message that the booking works again.
+  t = bookingSetup();
+  fake.booking = { free: { a: [0, 0], b: [0, 0] } };
+  assert.equal(await t.run(), 1);
+  fake.booking = null;
+  assert.equal(await t.run(), 0);
+  assert.match(fake.messages.at(-1), /🟢 EHR testowy: rezerwacja online znów działa/);
+});
+
+test('online booking whose data or calendar answers with an error, or whose page scripts are dead: alarm at that step', async () => {
+  let t = bookingSetup();
+  fake.booking = { startStatus: 500 };
+  assert.equal(await t.run(), 1);
+  assert.match(fake.messages[0], /krok „strona rezerwacji” – lista przychodni i specjalistów: błąd serwera \(HTTP 500\)/);
+
+  fake.messages.length = 0;
+  t = bookingSetup();
+  fake.booking = { calendarStatus: 500 };
+  assert.equal(await t.run(), 1);
+  assert.match(fake.messages[0], /krok „kalendarz” – terminy specjalisty: błąd serwera \(HTTP 500\)/);
+
+  fake.messages.length = 0;
+  t = bookingSetup();
+  fake.booking = { calendarStatus: 404 };
+  assert.equal(await t.run(), 1);
+  assert.match(fake.messages[0], /krok „kalendarz” – terminy specjalisty: HTTP 404/);
+
+  fake.messages.length = 0;
+  t = setup({ sites: [ehr()], settings: { stepTimeoutSeconds: 2 } });
+  fake.booking = { deadScripts: true };
+  assert.equal(await t.run(), 1);
+  assert.match(fake.messages[0], /krok „strona rezerwacji” – strona nie pobrała danych \(lista przychodni i specjalistów\)/);
+});
+
+test('online booking with nobody to book: no clinic, no specialist, no service', async () => {
+  let t = bookingSetup();
+  fake.booking = { clinics: [] };
+  assert.equal(await t.run(), 1);
+  assert.match(fake.messages[0], /rezerwacja nie ma żadnej przychodni do wyboru/);
+
+  fake.messages.length = 0;
+  t = bookingSetup();
+  fake.booking = { clinics: [{ id: 'k', name: 'GP', practitionerIds: ['zz'] }] };
+  assert.equal(await t.run(), 1);
+  assert.match(fake.messages[0], /żadna przychodnia nie ma specjalisty z włączoną rezerwacją online/);
+
+  fake.messages.length = 0;
+  t = bookingSetup();
+  fake.booking = { clinics: [{ id: 'k', name: 'Laboratory', practitionerIds: ['c'] }] };
+  assert.equal(await t.run(), 1);
+  assert.match(fake.messages[0], /żaden z 1 sprawdzonych specjalistów nie ma usługi do rezerwacji online/);
+});
+
+test('online booking whose details form is missing, or whose code button works on an empty form: alarm; the button is never pressed', async () => {
+  let t = setup({ sites: [ehr()], settings: { stepTimeoutSeconds: 2 } });
+  fake.booking = { noDetails: true };
+  assert.equal(await t.run(), 1);
+  assert.match(fake.messages[0], /krok „dane pacjenta” – strona nie pokazała: formularza z danymi pacjenta/);
+  assert.ok(readdirSync(t.artifactsDir).some((f) => f.endsWith('_ehr_rezerwacja.png')), 'a screenshot of the failure is kept');
+
+  fake.messages.length = 0;
+  t = bookingSetup();
+  fake.booking = { sendEnabled: true };
+  assert.equal(await t.run(), 1);
+  assert.match(fake.messages[0], /krok „dane pacjenta” – przycisk wysyłki kodu jest czynny przy pustym formularzu/);
+  assert.equal(fake.otpSeen, 0, 'even a working button is never pressed');
+});
+
+test('online booking and the mail of the same app: both in one pass and in the morning report', async () => {
+  const t = setup({
+    sites: [ehr({}, { mail: { tokenEnv: 'KALMED_MONITOR_MAIL_TOKEN_EHR', statusPath: '/wp-json/kalmed-mail/v1/status' } })],
+    env: { KALMED_MONITOR_MAIL_TOKEN_EHR: MAIL_TOKEN },
+    settings: { mailRead: { timeoutMs: 2000, retryDelayMs: 10 }, dailyReport: { time: '09:00', timeZone: 'Europe/London' } },
+  });
+  fake.mail = {};
+  assert.equal(await t.run({}, at('2026-12-16T09:05:00Z')), 0);
+  assert.equal(fake.messages.length, 1);
+  assert.match(fake.messages[0], /^🟢 Raport poranny 16\.12, 09:05\n127\.0\.0\.1:\d+ – żadnych błędów \(sprawdzeń: 1\)\nPoczta 127\.0\.0\.1:\d+ – działa: /);
+});
+
+test('online-booking scenario with a mistake is refused with a clear reason', () => {
+  const site = (sc) => ({ baseUrl: 'https://example.test', type: 'online-booking', scenarios: [{ label: 'rezerwacja', ...sc }] });
+  assert.throws(() => normalizeSite('x', site({ path: 'booking' })), /path must start with \//);
+  assert.throws(() => normalizeSite('x', site({ maxPractitioners: 0 })), /maxPractitioners/);
+  assert.throws(() => normalizeSite('x', site({ months: 2.5 })), /months/);
+  assert.throws(() => normalizeSite('x', site({ noFreeSlot: 'maybe' })), /noFreeSlot/);
+  assert.throws(() => normalizeSite('x', site({ selectors: { nieznany: 'button' } })), /selector "nieznany"/);
+  assert.equal(normalizeSite('x', site({ maxPractitioners: 3, selectors: { clinic: '.clinic' } })).scenarios[0].maxPractitioners, 3);
 });
 
 // --- WordPress: a new release that waits for the host's own update, and a version that changed,

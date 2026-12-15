@@ -6,6 +6,9 @@
 //   "mail": { "tokenEnv": "KALMED_MONITOR_MAIL_TOKEN_APTEKA" }
 // tokenEnv names the environment variable that holds the token of the status address. The token is
 // a secret of the machine, like the Telegram token: never in the repository, never in a log.
+//
+// A site that is not WordPress can answer in the same layout under its own address (statusPath)
+// and replace the phrases that name the plugin's panel with its own ("wording", see MAIL_WORDING).
 
 export const MAIL_DEFAULTS = {
   statusPath: '/wp-json/kalmed-mail/v1/status',
@@ -18,6 +21,17 @@ export const MAIL_DEFAULTS = {
   reminderMinutes: 120,
 };
 
+// The phrases of the alarms that speak about the WordPress plugin. A site file may replace any of
+// them in "mail": { "wording": { ... } }, for a site whose mail works differently.
+export const MAIL_WORDING = {
+  // sending is false and the site says it is switched off / switched on but not fully set up
+  off: 'wysyłka przez Microsoft 365 jest wyłączona; poczta idzie zwykłą drogą serwera',
+  incomplete: 'wysyłka przez Microsoft 365 jest włączona, ale ustawienia są niepełne; poczta idzie zwykłą drogą serwera',
+  // where the owner finds the reason of a refused sign-in, and the details of a lost message
+  where: 'panel strony, Poczta',
+  lostWhere: 'panel strony, Poczta, dziennik',
+};
+
 const NUMBERS = ['queueAlarmMinutes', 'checkStaleMinutes', 'unreadablePasses', 'reminderMinutes'];
 export const NO_MAIL_STATS = { passes: 0, incidents: 0, unread: 0 };
 
@@ -28,6 +42,12 @@ export function validateMail(mail, where) {
   if (mail.statusPath !== undefined && !/^\/\S*$/.test(mail.statusPath)) throw new Error(`${where}: mail.statusPath must start with /`);
   for (const key of NUMBERS) {
     if (mail[key] !== undefined && !(Number.isFinite(mail[key]) && mail[key] > 0)) throw new Error(`${where}: mail.${key} must be a number above 0`);
+  }
+  if (mail.wording !== undefined) {
+    if (!mail.wording || typeof mail.wording !== 'object' || Array.isArray(mail.wording)) throw new Error(`${where}: mail.wording must be an object`);
+    for (const [key, text] of Object.entries(mail.wording)) {
+      if (!(key in MAIL_WORDING) || typeof text !== 'string' || !text.trim()) throw new Error(`${where}: mail.wording.${key} must be one of ${Object.keys(MAIL_WORDING).join(', ')} with a text`);
+    }
   }
 }
 
@@ -86,15 +106,14 @@ function span(ms) {
 // `prev`: the mail part of the site's state; `label(ms)`: a time of day for a message.
 export function mailProblems({ data, mail, prev, nowMs, label }) {
   const opts = { ...MAIL_DEFAULTS, ...mail };
+  const words = { ...MAIL_WORDING, ...mail?.wording };
   const siteNow = data.time * 1000;
   const toLocal = (seconds) => label(nowMs - (siteNow - seconds * 1000));
   const problems = [];
   let checkMissingSince = null;
 
   if (!data.sending) {
-    problems.push(data.switched_on
-      ? 'wysyłka przez Microsoft 365 jest włączona, ale ustawienia są niepełne; poczta idzie zwykłą drogą serwera'
-      : 'wysyłka przez Microsoft 365 jest wyłączona; poczta idzie zwykłą drogą serwera');
+    problems.push(data.switched_on ? words.incomplete : words.off);
     return { problems, checkMissingSince };
   }
 
@@ -107,7 +126,7 @@ export function mailProblems({ data, mail, prev, nowMs, label }) {
     const failures = Number(data.check.failures) || 1;
     // A refusal (400, 401, 403) will not pass by itself; no answer or a server error may, so those wait for the second failed check.
     if ([400, 401, 403].includes(status) || failures >= 2) {
-      problems.push(`Microsoft nie wydaje stronie tokenu (${status ? `HTTP ${status}` : 'brak odpowiedzi'}; nieudanych kontroli z rzędu: ${failures}). Powód: panel strony, Poczta`);
+      problems.push(`Microsoft nie wydaje stronie tokenu (${status ? `HTTP ${status}` : 'brak odpowiedzi'}; nieudanych kontroli z rzędu: ${failures}). Powód: ${words.where}`);
     }
   }
 
@@ -131,6 +150,7 @@ export function mailProblems({ data, mail, prev, nowMs, label }) {
 // unreadable address is no news, and the alarm about the site is already out.
 export function judgeMail({ site, read, prev, siteFailed, nowMs, label }) {
   const opts = { ...MAIL_DEFAULTS, ...site.mail };
+  const words = { ...MAIL_WORDING, ...site.mail?.wording };
   const state = { down: false, unreadable: 0, lostSeen: 0, ...prev, stats: { ...NO_MAIL_STATS, ...prev?.stats } };
   const messages = [];
   if (siteFailed) return { state, messages, summary: 'nie oceniana (strona nie działa)', down: state.down };
@@ -169,7 +189,7 @@ export function judgeMail({ site, read, prev, siteFailed, nowMs, label }) {
     const lostLast = d.lost.last || 0;
     if (d.lost.last_24h > 0 && lostLast > (state.lostSeen || 0)) {
       messages.push({
-        text: `🔴 ${site.name}: poczta – wiadomość nie została wysłana i przepadła (ostatnia ${label(nowMs - (d.time - lostLast) * 1000)}; w ostatnich 24 godz.: ${d.lost.last_24h}). Szczegóły: panel strony, Poczta, dziennik.`,
+        text: `🔴 ${site.name}: poczta – wiadomość nie została wysłana i przepadła (ostatnia ${label(nowMs - (d.time - lostLast) * 1000)}; w ostatnich 24 godz.: ${d.lost.last_24h}). Szczegóły: ${words.lostWhere}.`,
         delivered: (s) => { s.lostSeen = lostLast; },
       });
     }

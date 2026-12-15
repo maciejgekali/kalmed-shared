@@ -11,11 +11,12 @@ import { describeNavigationError, diagnose, shortUrl, StepFailure } from './lib/
 import { judgeMail, mailReportLine, NO_MAIL_STATS, readMailStatus, validateMail } from './lib/mail.mjs';
 import { inspectStyle, mergeStyle, validateStyle } from './lib/style.mjs';
 import { compareVersions, generatorVersion, judgeWordpress, readLatest, validateWordpress, wordpressReportLine } from './lib/wordpress.mjs';
+import * as booking from './scenarios/online-booking.mjs';
 import * as pages from './scenarios/pages.mjs';
 import * as purchase from './scenarios/woocommerce-purchase.mjs';
 
 // A new kind of check = a new module here. A new site = a new file in <config-dir>/sites/.
-const SCENARIOS = { 'woocommerce-purchase': purchase, pages };
+const SCENARIOS = { 'woocommerce-purchase': purchase, pages, 'online-booking': booking };
 
 const DEFAULT_SETTINGS = {
   stepTimeoutSeconds: 45,

@@ -91,6 +91,18 @@ Skrypt wysyła tylko to, co jest zatwierdzone w Git (`HEAD`), podmienia cały ka
 
 **Wersja 2.4.0 (09.12.2026, plik strony kalmed.co.uk i strona pytana z pominięciem cache; na maszynie od 09.12.2026, 12:55 UTC, commit `ccf3139`, `npm ci` wykonane, przejście próbne kalmed.co.uk 19 s, pierwsze przejście z zegara z obiema stronami 13:05 UTC poprawne, 42 s):** numer wersji w `package-lock.json` się zmienił, więc po wysyłce trzeba wykonać `npm ci` jak wyżej. Dochodzi druga strona, `config/production/sites/kalmed.json`: osiem wejść na `https://kalmed.co.uk` w każdym przejściu, bez nowych adresów wychodzących poza tę stronę. Minuty zegara, limit czasu i sekrety bez zmian. Po wysyłce: jedno przejście próbne z pomiarem (krok 4 niżej, osobny katalog stanu) i zapis czasu całego przejścia w `HANDOVER.md`; z laptopa sama strona kalmed.co.uk zajmowała ok. 5 s. Gdy zapora kalmed.co.uk zatrzyma ruch z maszyny, monitor zgłosi „monitor zablokowany” – wyjątek dodaje właściciel. Stan wysyłki: `HANDOVER.md` repozytorium.
 
+**Wersja 2.5.0 (15.12.2026, aplikacja EHR przychodni `kalmedpro.co.uk`: rezerwacja online i poczta; NIE jest jeszcze na maszynie):** numer wersji w `package-lock.json` się zmienił, więc po wysyłce trzeba wykonać `npm ci` jak wyżej (Playwright ten sam, przeglądarka zostaje). Dochodzi trzecia strona, `config/production/sites/ehr.json`: w każdym przejściu jedno wejście na `https://kalmedpro.co.uk/booking`, od dwóch do kilkunastu odczytów `/api/public/schedule` i jeden odczyt stanu poczty; bez nowych adresów wychodzących poza tę stronę. Strony idą w kolejności nazw plików: `apteka`, `ehr`, `kalmed`. Minuty zegara i limit czasu bez zmian. Nowa wartość w pliku sekretów: `KALMED_MONITOR_MAIL_TOKEN_EHR`.
+
+**Kolejność, której nie wolno odwrócić** (inaczej monitor zgłosi awarię rezerwacji, której nie ma, i po trzech przejściach „monitor nie może odczytać stanu poczty”):
+
+1. Token na maszynie (część „Token odczytu stanu poczty”, droga A, zmienna `KALMED_MONITOR_MAIL_TOKEN_EHR`); z maszyny wychodzi tylko skrót.
+2. Skrót do `lib/monitoring/status-token.ts` w projekcie EHR i wdrożenie aplikacji na produkcję (robi sesja projektu EHR po zgodzie właściciela). Razem z nim na produkcję trafiają znaczniki `data-testid="booking-…"`, po których scenariusz znajduje elementy strony.
+3. Dopiero potem plik `config/production/sites/ehr.json` do repozytorium (commit) i wysyłka kodu na maszynę, `npm ci`, przejście próbne z pomiarem (`--only ehr --dry-run`, osobny katalog stanu, krok 4 niżej) i zapis czasu całego przejścia w `HANDOVER.md`.
+
+Do czasu kroku 3 plik `config/production/sites/ehr.json` **celowo nie jest w repozytorium** (leży tylko w katalogu roboczym na laptopie właściciela), żeby wysyłka kodu przez inną sesję nie włączyła sprawdzania EHR przed wdrożeniem aplikacji. Wersja 2.5.0 bez tego pliku zachowuje się na maszynie tak jak 2.4.0.
+
+Rachunek czasu (z laptopa, serwer deweloperski EHR): rezerwacja 3,5 s, gdy pierwszy specjalista ma wolny termin. Najgorszy zwykły przypadek – żaden z ośmiu specjalistów nie ma terminu w dwóch miesiącach – to osiem otwarć strony i szesnaście odczytów kalendarza (na produkcji odczyt kalendarza trwał 0,4–1,6 s, pomiar z 15.12.2026), czyli rząd kilkudziesięciu sekund. Gdy aplikacja nie odpowiada wcale, krok czeka najwyżej `stepTimeoutSeconds` (25 s) i scenariusz kończy się na pierwszym kroku; limit przejścia (175 s) działa jak dla pozostałych stron. Pomiar na maszynie: po wysyłce.
+
 ## Pierwsza instalacja (wszystkie kroki wykonane 04.12.2026)
 
 Wszystko jako `kalmedmon`, poza minutami 58–02. W każdej sesji najpierw: `export TMPDIR=$HOME/tmp PATH=$HOME/node/bin:$PATH; mkdir -p $TMPDIR`.
@@ -171,6 +183,8 @@ Doświadczenie z 04.12.2026: edytor przerwany bez zapisu zostawia wpisy w pliku 
 **Sklep, 07.12.2026:** token utworzony drogą A ok. 09:40 UTC, skrót w kodzie sklepu od 09:51 UTC, wysyłka we wtyczce włączona ok. 10:20 UTC, blok `mail` na maszynie od 10:47 UTC (commit `f587675`), pierwsze przejście z odczytem poczty 10:55 UTC `OK`. Plik sekretów ma teraz cztery wiersze.
 
 **kalmed.co.uk, 09.12.2026:** token utworzony drogą A ok. 15:29 UTC (zmienna `KALMED_MONITOR_MAIL_TOKEN_KALMED`), skrót w kodzie strony (moduł `mail-monitor.php` jej własnej wtyczki) od 15:29 UTC, blok `mail` na maszynie od ok. 16:06 UTC (commit `ae71256`), pierwsze przejście z odczytem poczty 16:15 UTC `OK`. Plik sekretów ma teraz pięć wartości (i wiersz komentarza). Przed wysyłką bloku sprawdzono odczytem stanu z maszyny, że kontrola godzinna wtyczki jest zaplanowana (`check.next` z liczbą); bez tego monitor po 150 minutach zgłasza „kontrola połączenia co godzinę nie wykonała się ani razu”.
+
+**Aplikacja EHR (`kalmedpro.co.uk`), przygotowane 15.12.2026, jeszcze niewykonane:** zmienna `KALMED_MONITOR_MAIL_TOKEN_EHR`, droga A (polecenie niżej z tą nazwą zmiennej). Skrót nie idzie do wtyczki ani filtra, tylko do stałej `TOKEN_HASHES` w pliku `lib/monitoring/status-token.ts` projektu EHR i wymaga wdrożenia aplikacji. Adres stanu: `/api/public/monitor/mail-status`; bez skrótu w aplikacji odpowiada 404, bez tokenu albo ze złym tokenem 403. Kolejność kroków: „Wersja 2.5.0” w części „Wysyłka kodu na maszynę”.
 
 **Uwaga do kolejności:** blok `mail` dodaje się dopiero po włączeniu wysyłki we wtyczce strony. Monitor zgłasza „wysyłka przez Microsoft 365 jest wyłączona” już przy pierwszym przejściu.
 
