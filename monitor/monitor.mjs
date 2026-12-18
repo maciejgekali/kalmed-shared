@@ -9,6 +9,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { describeNavigationError, diagnose, shortUrl, StepFailure } from './lib/common.mjs';
 import { judgeMail, mailReportLine, NO_MAIL_STATS, readMailStatus, validateMail } from './lib/mail.mjs';
+import { judgeNewsletter, newsletterReportLine, NO_NEWSLETTER_STATS, readNewsletterStatus, validateNewsletter } from './lib/newsletter.mjs';
 import { inspectStyle, mergeStyle, validateStyle } from './lib/style.mjs';
 import { compareVersions, generatorVersion, judgeWordpress, readLatest, validateWordpress, wordpressReportLine } from './lib/wordpress.mjs';
 import * as booking from './scenarios/online-booking.mjs';
@@ -41,7 +42,8 @@ const DEFAULT_SETTINGS = {
   dailyReport: null,
   // Reading the mail status address of a site that has a "mail" block (lib/mail.mjs): the longest
   // wait for one answer and the pause before the second try. Two tries fit in 23 seconds and run
-  // beside the browser work, not after it.
+  // beside the browser work, not after it. The same waits serve the status address of a site that
+  // has a "newsletter" block (lib/newsletter.mjs).
   mailRead: { timeoutMs: 10000, retryDelayMs: 3000 },
   // The newest WordPress version, for sites that have a "wordpress" block (lib/wordpress.mjs):
   // overrides of WORDPRESS_DEFAULTS there, e.g. { "checkMinutes": 60 }.
@@ -68,6 +70,7 @@ export function normalizeSite(id, raw) {
   if (!mod) throw new Error(`site ${id}: unknown type "${site.type}" (known: ${Object.keys(SCENARIOS).join(', ')})`);
   validateStyle(site.style, `site ${id}`);
   validateMail(site.mail, `site ${id}`);
+  validateNewsletter(site.newsletter, `site ${id}`);
   validateWordpress(site.wordpress, `site ${id}`);
   if (!Array.isArray(site.scenarios) || site.scenarios.length === 0) throw new Error(`site ${id}: scenarios is empty`);
   for (const sc of site.scenarios) {
@@ -407,6 +410,16 @@ export async function runMonitor({ settings: rawSettings = {}, sites, env = {}, 
     ...settings.mailRead,
   }).catch(() => ({ ok: false, why: 'błąd monitora przy odczycie' }))]));
 
+  // The newsletter status of the sites that have a "newsletter" block, read the same way.
+  const newsletterReads = new Map(sites.filter((s) => s.newsletter).map((s) => [s.id, readNewsletterStatus({
+    site: s,
+    token: env[s.newsletter.tokenEnv] || '',
+    secretHeader,
+    userAgent: `Mozilla/5.0 (compatible; ${settings.userAgentSuffix})`,
+    ...DEFAULT_SETTINGS.mailRead,
+    ...settings.mailRead,
+  }).catch(() => ({ ok: false, why: 'błąd monitora przy odczycie' }))]));
+
   // The newest WordPress version, when a site has a "wordpress" block: asked beside the browser
   // work and at most once per settings.wordpress.checkMinutes; kept in <state-dir>/_wordpress.json.
   const wpFile = join(stateDir, '_wordpress.json');
@@ -543,6 +556,31 @@ export async function runMonitor({ settings: rawSettings = {}, sites, env = {}, 
     mailNotes.push(`poczta ${k.site.name}: ${verdict.summary}${told}`);
   }
 
+  // Newsletter of the sites that have a "newsletter" block: a sending that was paused, stands
+  // still, lost messages or ended. News for the owner, not a failure of the site: it never fails
+  // the pass or the heartbeat. Its state lives in the site's state file, under "newsletter".
+  const newsNotes = [];
+  let newsDown = false;
+  for (const k of kept) {
+    if (!k.site.newsletter) continue;
+    const read = await newsletterReads.get(k.site.id);
+    const verdict = judgeNewsletter({ site: k.site, read, prev: k.state.newsletter, siteFailed: k.failed, nowMs: now(), label: (ms) => clock(settings, ms) });
+    let told = '';
+    for (const m of verdict.messages) {
+      let delivery = { sent: true };
+      if (dryRun) log(`${stamp()} WIADOMOŚĆ (tryb próbny, nie wysłano):\n${m.text}`);
+      else delivery = await sendTelegram(settings, env, m.text);
+      // As with the mail: the state notes a message only once it was sent.
+      if (delivery.sent) m.delivered(verdict.state);
+      else undelivered = true;
+      if (!dryRun) told = ` | Telegram: ${delivery.sent ? 'wysłano' : `NIE WYSŁANO – ${delivery.why}`}`;
+    }
+    k.state = { ...k.state, newsletter: verdict.state };
+    writeState(k.stateFile, k.state);
+    if (verdict.down) newsDown = true;
+    newsNotes.push(`newsletter ${k.site.name}: ${verdict.summary}${told}`);
+  }
+
   // WordPress of the sites that have a "wordpress" block: a new release that waits, a version that
   // changed. News, not an alarm: it never fails the pass. Its state lives in the site's state
   // file, under "wordpress".
@@ -581,6 +619,7 @@ export async function runMonitor({ settings: rawSettings = {}, sites, env = {}, 
       const rows = kept.flatMap((k) => [
         reportLine(k.site, k.state, timeZone),
         ...(k.site.mail ? [mailReportLine(k.site, k.state.mail, (ms) => localTime(timeZone, ms).label)] : []),
+        ...(k.site.newsletter ? [newsletterReportLine(k.site, k.state.newsletter, (ms) => localTime(timeZone, ms).label)].filter(Boolean) : []),
         ...(k.site.wordpress && wpLatest ? [wordpressReportLine({ site: k.site, state: k.state.wordpress, cache: wpLatest, options: settings.wordpress, nowMs: now(), label: (ms) => localTime(timeZone, ms).label })] : []),
       ]);
       const level = Math.max(own.blind ? 1 : 0, ...rows.map((r) => r.level));
@@ -589,7 +628,7 @@ export async function runMonitor({ settings: rawSettings = {}, sites, env = {}, 
       if (dryRun) log(`${stamp()} RAPORT PORANNY (tryb próbny, nie wysłano):\n${text}`);
       else delivery = await sendTelegram(settings, env, text);
       if (delivery.sent) {
-        for (const k of kept) writeState(k.stateFile, { ...k.state, stats: { ...NO_STATS }, ...(k.state.mail ? { mail: { ...k.state.mail, stats: { ...NO_MAIL_STATS } } } : {}), ...(k.state.wordpress ? { wordpress: { ...k.state.wordpress, events: [] } } : {}) });
+        for (const k of kept) writeState(k.stateFile, { ...k.state, stats: { ...NO_STATS }, ...(k.state.mail ? { mail: { ...k.state.mail, stats: { ...NO_MAIL_STATS } } } : {}), ...(k.state.newsletter ? { newsletter: { ...k.state.newsletter, stats: { ...NO_NEWSLETTER_STATS } } } : {}), ...(k.state.wordpress ? { wordpress: { ...k.state.wordpress, events: [] } } : {}) });
         writeState(ownStateFile(stateDir), { reportDay: local.day, blind: 0 });
       } else undelivered = true;
       reportNote = dryRun ? '' : ` | raport poranny: ${delivery.sent ? 'wysłano' : `NIE WYSŁANO – ${delivery.why}`}`;
@@ -598,9 +637,10 @@ export async function runMonitor({ settings: rawSettings = {}, sites, env = {}, 
 
   const anyFailed = allFailed.length > 0;
   // An incomplete pass goes out as a failed heartbeat: the monitor did not see everything it should.
-  // A mail problem counts like a broken site: a failed heartbeat and exit code 1.
-  const beat = dryRun ? 'pominięty (tryb próbny)' : await ping(env, undelivered || incomplete || ((anyFailed || mailDown) && settings.heartbeatFailWhenDown), `${incomplete ? `PRZEJŚCIE NIEPEŁNE: ${OUT_OF_TIME} (limit ${settings.passBudgetSeconds} s)\n` : ''}${[...summaries, ...mailNotes, ...wpNotes].join('\n')}`);
-  log(`${stamp()} ${anyFailed ? 'AWARIA' : incomplete ? 'PRZEJŚCIE NIEPEŁNE' : mailDown ? 'KŁOPOT Z POCZTĄ' : 'OK'}: ${[...reports, ...mailNotes, ...wpNotes].join(' || ')}${anyFailed && incomplete ? ' | przejście niepełne' : ''}${reportNote} | sygnał życia: ${beat}`);
+  // A mail problem counts like a broken site: a failed heartbeat and exit code 1. A newsletter
+  // problem does not: the owner is told, the heartbeat stays good and the exit code is unchanged.
+  const beat = dryRun ? 'pominięty (tryb próbny)' : await ping(env, undelivered || incomplete || ((anyFailed || mailDown) && settings.heartbeatFailWhenDown), `${incomplete ? `PRZEJŚCIE NIEPEŁNE: ${OUT_OF_TIME} (limit ${settings.passBudgetSeconds} s)\n` : ''}${[...summaries, ...mailNotes, ...newsNotes, ...wpNotes].join('\n')}`);
+  log(`${stamp()} ${anyFailed ? 'AWARIA' : incomplete ? 'PRZEJŚCIE NIEPEŁNE' : mailDown ? 'KŁOPOT Z POCZTĄ' : newsDown ? 'KŁOPOT Z NEWSLETTEREM' : 'OK'}: ${[...reports, ...mailNotes, ...newsNotes, ...wpNotes].join(' || ')}${anyFailed && incomplete ? ' | przejście niepełne' : ''}${reportNote} | sygnał życia: ${beat}`);
   if (undelivered || incomplete) return 2;
   return anyFailed || mailDown ? 1 : 0;
 }

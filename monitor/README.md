@@ -8,6 +8,8 @@ Powstał po awarii sklepu z 03.12.2026: strona główna otwierała się poprawni
 
 **Od wersji 2.5.0 (15.12.2026)** jest trzeci plik strony: aplikacja EHR przychodni `kalmedpro.co.uk` – rezerwacja online przechodzona w przeglądarce i poczta aplikacji (plik strony i rodzaj sprawdzenia napisała sesja projektu EHR). Co sprawdza: część „Co sprawdza na kalmedpro.co.uk (EHR)”; na maszynie od 15.12.2026, 20:27 UTC, szczegóły: `HANDOVER.md` repozytorium.
 
+**Od wersji 2.6.0 (18.12.2026)** plik strony może mieć blok `newsletter`: monitor czyta wtedy stan wysyłki newslettera tej strony i pisze na Telegram, gdy wysyłka została wstrzymana, stoi, gubi wiadomości albo się skończyła (napisała sesja projektu kalmed.co.uk w dniu pierwszej prawdziwej wysyłki). Opis: część „Newsletter strony (blok `newsletter`)”; czy jest na maszynie: `HANDOVER.md` repozytorium.
+
 ## Jak działa
 
 - Program `monitor.mjs` (Node.js 20 lub nowszy) steruje przeglądarką Chromium bez okna przez bibliotekę Playwright. Jedno uruchomienie = jedno przejście wszystkich stron po kolei, jedna przeglądarka naraz, potem program się kończy. Uruchamia go zegar systemowy (docelowo co 10 minut).
@@ -129,6 +131,7 @@ Każde przejście zostawia w sklepie jedną sesję gościa z koszykiem na język
 | `lib/common.mjs` | rozpoznawanie strony błędu i zapory |
 | `lib/style.mjs` | wykrywanie strony bez stylu albo ze zepsutym stylem |
 | `lib/mail.mjs` | odczyt stanu poczty strony (wtyczka KAL-Med Mail), alarm o poczcie, wiersz „Poczta” w raporcie porannym |
+| `lib/newsletter.mjs` | odczyt stanu wysyłki newslettera strony, wiadomości o wstrzymaniu, stojącej kolejce, nieudanych wiadomościach i końcu wysyłki, wiersz „Newsletter” w raporcie porannym |
 | `lib/wordpress.mjs` | wersja WordPressa strony i najnowsze wydanie: wiadomość o nowym wydaniu i o zmianie wersji, wiersz „WordPress” w raporcie porannym |
 | `tools/style-report.mjs` | pomocnik do pisania reguł stylu: pokazuje arkusze, liczbę reguł CSS i wygląd wskazanych elementów |
 | `config/production/` | ustawienia dla produkcji: `settings.json` i jeden plik na stronę w `sites/` |
@@ -266,6 +269,37 @@ Sekrety nie leżą w repozytorium. Program czyta je ze zmiennych środowiskowych
 | `KALMED_MONITOR_HEARTBEAT_URL` | adres sygnału życia w healthchecks.io |
 | `KALMED_MONITOR_HEADER_SECRET` | opcjonalnie: wartość nagłówka `X-Kalmed-Monitor`, po której zapora może przepuszczać monitor; wysyłana tylko do monitorowanej strony |
 
+### Newsletter strony (blok `newsletter`, od wersji 2.6.0)
+
+Nieobowiązkowy blok w pliku strony, która sama rozsyła newsletter. Po co: wysyłka całej listy trwa kilka dni i sama się wstrzymuje, gdy Microsoft 365 odmawia albo kilka wiadomości z rzędu nie wychodzi; poza panelem strony nikt tego nie widzi. Strona musi mieć adres stanu wysyłki, który odpowiada samymi liczbami i godzinami, bez żadnego adresu e-mail (na kalmed.co.uk: moduł `newsletter-status.php` własnej wtyczki strony).
+
+```json
+"newsletter": { "tokenEnv": "KALMED_MONITOR_NEWSLETTER_TOKEN_KALMED" }
+```
+
+- `tokenEnv`: nazwa zmiennej środowiskowej z tokenem odczytu stanu wysyłki tej strony. Token jest sekretem maszyny, jak token poczty; monitor wysyła go tylko do tej strony, w nagłówku `X-Kalmed-Newsletter-Token`.
+- Nieobowiązkowe: `statusPath` (domyślnie `/wp-json/kalmed-newsletter/v1/status`), `standstillMinutes` (25), `unreadablePasses` (3), `reminderMinutes` (180).
+
+Przy każdym przejściu monitor wysyła jedno zwykłe zapytanie (bez przeglądarki) równolegle z pracą przeglądarki, więc przejście nie trwa dłużej; czasy oczekiwania są te same co dla poczty (`mailRead` w ustawieniach). Na Telegram idzie:
+
+| Co widzi monitor | Wiadomość |
+|---|---|
+| wysyłka jest wstrzymana | od razu, z powodem podanym przez stronę i liczbami |
+| kolejka może wysyłać (trwają godziny wysyłki, limit dobowy nie jest wyczerpany, Microsoft nie prosił o przerwę, są czekające adresy), a przez 25 minut między przejściami nie zmieniła się żadna liczba | „kolejka stoi” |
+| moduł newslettera nie jest wczytany na stronie | od razu |
+| adresu stanu nie da się odczytać (404, 403, brak odpowiedzi, brak tokenu na maszynie) | po trzecim przejściu z rzędu |
+| przybyło wiadomości nieudanych albo niepewnych | raz; gdy liczba rośnie dalej, najwyżej co 3 godziny |
+| Microsoft 365 poprosił stronę o przerwę | raz (najwyżej co 3 godziny); wysyłka rusza dalej sama |
+| wysyłka, którą monitor widział w toku, skończyła się albo została przerwana przed końcem | raz, z liczbami końcowymi |
+
+Kłopot, który trwa (cztery pierwsze wiersze), jest przypominany co 3 godziny, ale tylko wtedy, gdy strona podaje, że trwają jej godziny wysyłki, czyli nie w nocy; po ustąpieniu przychodzi „kłopot minął”. **Kłopot z newsletterem nie zmienia kodu wyjścia ani sygnału życia**, inaczej niż kłopot z pocztą: wstrzymana wysyłka może z decyzji właściciela stać kilka dni, a sygnał „awaria” przez cały ten czas zasłoniłby martwy monitor. W dzienniku takie przejście ma słowo „KŁOPOT Z NEWSLETTEREM”. Gdy sama strona nie przechodzi sprawdzenia, newsletter nie jest w tym przejściu oceniany. Wiadomość, której Telegram nie przyjął, idzie przy następnym przejściu.
+
+Raport poranny ma wiersz „Newsletter” tylko wtedy, gdy jest o czym pisać: wysyłka trwa albo jest wstrzymana, skończyła się od poprzedniego raportu, trwa kłopot albo stanu nie udało się odczytać.
+
+Układ odpowiedzi adresu stanu (inna strona może odpowiadać tak samo pod własnym `statusPath`): `time` (czas serwera, ISO 8601 w UTC), `module` (prawda, gdy moduł wysyłki jest wczytany), `inside_send_hours`, `daily_cap`, `sent_last_24h` oraz `campaign` – `null`, gdy żadnej wysyłki nie było, albo: `issue`, `state` (`running`, `paused`, `finished`, `cancelled`), `reason`, czasy `started`, `finished`, `wait_until`, `last_sent` (albo `null`) i liczby `total`, `sent`, `waiting`, `failed`, `unknown`, `skipped`, `cancelled`. Odpowiedź w innym układzie liczy się jako nieodczytana.
+
+Czego ten odczyt nie pokaże: wiadomości, którą Microsoft przyjął, a która nie doszła do odbiorcy (spam, odrzucenie przez serwer odbiorcy), ani liczby osób, które się wypisały. Powód wstrzymania pochodzi ze strony i może cytować odpowiedź Microsoftu; wszystko, co wygląda w nim na adres e-mail, strona i monitor zamieniają na „[adres]”.
+
 ### Wersja WordPressa (blok `wordpress`)
 
 Nieobowiązkowy blok w pliku strony działającej na WordPressie. Po co: hosting (SiteGround) sam wgrywa nowe wydania WordPressa po ustawionej zwłoce, najwyżej 72 godziny po wydaniu, i nie da się tego wyłączyć. Monitor uprzedza o nowym wydaniu, żeby w tym oknie zdążyć je sprawdzić na kopii lokalnej, i mówi, kiedy wersja na stronie się zmieniła.
@@ -311,6 +345,15 @@ npm test
 - `--only <nazwa>`: tylko jedna strona.
 - `--state-dir <katalog>`: gdzie program pamięta, czy trwa awaria, i gdzie zapisuje zrzuty ekranu (domyślnie `var/` w katalogu ustawień; nie jest śledzony przez Git).
 - Kod wyjścia: 0 – wszystkie strony działają; 1 – awaria potwierdzona i zgłoszona; 2 – monitor nie mógł zrobić swojego (przeglądarka się nie uruchomiła, brak internetu, wiadomość niewysłana, zabrakło czasu na część sprawdzeń).
+
+## Co sprawdzono 18.12.2026 (newsletter strony, wersja 2.6.0)
+
+Sesja 69 projektu kalmed.co.uk, laptop właściciela, w dniu pierwszej prawdziwej wysyłki newslettera przychodni.
+
+- 84 testy automatyczne przechodzą: 71 wcześniejszych bez zmian i 13 nowych, na atrapie adresu stanu wysyłki: wysyłka w toku (nic nie idzie na Telegram, token tylko w nagłówku, nowy adres w każdym przejściu); strona bez bloku i strona bez żadnej wysyłki; wstrzymanie (wiadomość z powodem, adres e-mail w powodzie zamieniony na „[adres]”, sygnał życia dobry, przypomnienie tylko w godzinach wysyłki, „kłopot minął”); wiadomości nieudane i niepewne (raz, potem nie częściej niż przypomnienie); kolejka, która stoi 25 minut, i cztery stany, w których nie stoi (poza godzinami, limit dobowy, przerwa na prośbę Microsoftu, pusta kolejka); prośba Microsoftu o przerwę; koniec wysyłki, wysyłka zastana jako zakończona, następna wysyłka, wysyłka przerwana przed końcem; stan nieodczytany (503, 404, 403, brak tokenu, zły układ) i moduł niewczytany; zepsuta strona; wiadomości, których Telegram nie przyjął; raport poranny; poczta i newsletter jednej strony w jednym przejściu; błędny blok.
+- Kod poczty (`lib/mail.mjs`), scenariusze i pliki pozostałych stron są bez zmian.
+- Przejścia próbne z laptopa (`--only kalmed --dry-run`, kopia pliku strony z blokiem `newsletter`, token odczytu projektu strony): kopia lokalna – „żadnej wysyłki”; produkcja o 09:33 UTC – „wysyłka trwa, wysłane 250 z 6432, czeka 6182, nieudane 0, niepewne 0, w 24 godz. 250 z 2000” i wiersz „Newsletter” w raporcie porannym (tryb próbny, nic nie wysłano).
+- **Nie sprawdzono:** prawdziwej wiadomości o newsletterze na Telegramie; wstrzymanej wysyłki, stojącej kolejki i prośby o przerwę na prawdziwej stronie (tylko na atrapie); zachowania po wyczerpaniu limitu dobowego na produkcji. Stan na maszynie: `HANDOVER.md` repozytorium.
 
 ## Co sprawdzono 15.12.2026 (aplikacja EHR: rezerwacja online i poczta, wersja 2.5.0)
 

@@ -13,10 +13,12 @@ import { FRESH_PARAM, freshAddress } from '../scenarios/pages.mjs';
 
 const TOKEN = 'TEST-TOKEN-123';
 const MAIL_TOKEN = 'MAIL-TOKEN-456';
+const NEWS_TOKEN = 'NEWS-TOKEN-789-0123456789-0123456789';
 // mail: what the status address of the KAL-Med Mail plugin answers; null = the site has no such address (404).
+// news: what the status address of the site's newsletter sending answers; null = no such address (404).
 // wp: the WordPress side; null = the pages state no version and the "wordpress.org" of the tests answers 404.
 //   { installed, productInstalled (product pages only, as from a cache), latest, released (ISO time), apiStatus, apiText }
-const fake = { mode: 'ok', extraCss: false, slowMs: 0, telegramStatus: 200, messages: [], pings: [], pingBodies: [], trackerHits: 0, secretSeen: [], mail: null, mailSeen: [], wp: null, wpSeen: [], contactSeen: [], booking: null, bookingSeen: [], otpSeen: 0 };
+const fake = { mode: 'ok', extraCss: false, slowMs: 0, telegramStatus: 200, messages: [], pings: [], pingBodies: [], trackerHits: 0, secretSeen: [], mail: null, mailSeen: [], news: null, newsSeen: [], wp: null, wpSeen: [], contactSeen: [], booking: null, bookingSeen: [], otpSeen: 0 };
 let server;
 let tracker;
 let base;
@@ -148,6 +150,13 @@ before(async () => {
         if (fake.mail.status) return send(fake.mail.status, fake.mail.text || '{}', { 'content-type': 'application/json' });
         return json(mailData(fake.mail));
       }
+      if (path === '/wp-json/kalmed-newsletter/v1/status') {
+        fake.newsSeen.push({ token: req.headers['x-kalmed-newsletter-token'] || '', query: url.search, agent: req.headers['user-agent'] || '' });
+        if (!fake.news) return send(404, '{"code":"rest_no_route"}', { 'content-type': 'application/json' });
+        if (req.headers['x-kalmed-newsletter-token'] !== NEWS_TOKEN) return send(403, '{"code":"kalmed_newsletter_status_forbidden"}', { 'content-type': 'application/json' });
+        if (fake.news.status) return send(fake.news.status, fake.news.text || '{}', { 'content-type': 'application/json' });
+        return json(newsData(fake.news));
+      }
       if (path === '/style.css') {
         if (fake.mode === 'css-404') return send(404, html('<h1>Nie znaleziono</h1>'));
         if (fake.mode === 'css-html') return send(200, html('<h1>Strona zamiast pliku</h1>'));
@@ -223,7 +232,7 @@ before(async () => {
 
 after(() => { server.close(); tracker.close(); });
 
-beforeEach(() => { Object.assign(fake, { mode: 'ok', extraCss: false, slowMs: 0, telegramStatus: 200, messages: [], pings: [], pingBodies: [], trackerHits: 0, secretSeen: [], mail: null, mailSeen: [], wp: null, wpSeen: [], contactSeen: [], booking: null, bookingSeen: [], otpSeen: 0 }); });
+beforeEach(() => { Object.assign(fake, { mode: 'ok', extraCss: false, slowMs: 0, telegramStatus: 200, messages: [], pings: [], pingBodies: [], trackerHits: 0, secretSeen: [], mail: null, mailSeen: [], news: null, newsSeen: [], wp: null, wpSeen: [], contactSeen: [], booking: null, bookingSeen: [], otpSeen: 0 }); });
 
 // The answer of the plugin's status address: all is well unless `over` says otherwise. Times in
 // `over` are seconds before "now" of the site (ago), turned into Unix times here.
@@ -240,6 +249,48 @@ function mailData(over = {}) {
     check: { time: 'checkAgo' in over ? ago(over.checkAgo) : t - 600, ok: 'checkOk' in over ? over.checkOk : true, status: over.checkStatus ?? 200, failures: over.checkFailures ?? 0, next: t + 3000 },
     journal: { entries: 5, accepted: 5, lost: 0, last_accepted: 'acceptedAgo' in over ? ago(over.acceptedAgo) : t - 300, last_lost: null },
     secret_days_left: 'secretDays' in over ? over.secretDays : 200,
+  };
+}
+
+// The answer of the newsletter status address: a sending of 6432 addresses that runs unless `over`
+// says otherwise. Times in `over` are seconds before (Ago) or after (In) "now" of the site.
+function newsData(over = {}) {
+  const now = Date.now();
+  const iso = (ms) => new Date(ms).toISOString().replace(/\.\d+Z$/, 'Z');
+  const ago = (seconds) => (seconds === null || seconds === undefined ? null : iso(now - seconds * 1000));
+  if (over.module === false) return { time: iso(now), module: false, send_hours: null, inside_send_hours: null, daily_cap: null, sent_last_24h: null, cron_next: null, campaign: null };
+  const sent = over.sent ?? 500;
+  const failed = over.failed ?? 0;
+  const unknown = over.unknown ?? 0;
+  const skipped = over.skipped ?? 0;
+  return {
+    time: iso(now),
+    module: true,
+    send_hours: [8, 20],
+    inside_send_hours: over.inside ?? true,
+    daily_cap: 2000,
+    sent_last_24h: over.day ?? Math.min(sent, 1900),
+    cron_next: iso(now + 200000),
+    campaign: over.campaign === null ? null : {
+      issue: 'swieta-2026',
+      lists: ['pl', 'en'],
+      test_only: false,
+      state: over.state ?? 'running',
+      reason: over.reason ?? '',
+      note: '',
+      started: over.started ?? '2026-12-18T08:43:00Z',
+      finished: ago(over.finishedAgo),
+      wait_until: over.waitIn ? iso(now + over.waitIn * 1000) : null,
+      failures_in_a_row: 0,
+      total: 6432,
+      sent,
+      waiting: over.waiting ?? 6432 - sent - failed - unknown - skipped,
+      failed,
+      unknown,
+      skipped,
+      cancelled: over.cancelled ?? 0,
+      last_sent: 'lastAgo' in over ? ago(over.lastAgo) : ago(120),
+    },
   };
 }
 
@@ -1350,4 +1401,326 @@ test('wordpress block with a mistake is refused; the version is read from the ge
   assert.ok(compareVersions('7.2', '7.1.9') > 0);
   assert.ok(compareVersions('7.1.10', '7.1.9') > 0);
   assert.equal(compareVersions('7.2', '7.2.0'), 0);
+});
+
+// --- Newsletter: the status address of a site's mass sending, for sites whose file has a "newsletter" block.
+
+const NEWS_ENV = 'KALMED_MONITOR_NEWSLETTER_TOKEN_STRONA';
+const newsSetup = ({ settings = {}, env = { [NEWS_ENV]: NEWS_TOKEN }, site = {} } = {}) => setup({
+  sites: [clinic({ newsletter: { tokenEnv: NEWS_ENV }, ...site })], env, settings: { mailRead: { timeoutMs: 2000, retryDelayMs: 10 }, ...settings },
+});
+
+test('newsletter that is being sent: nothing is told, the log says so, the token travels in a header and never reaches the log', async () => {
+  const t = newsSetup();
+  fake.news = { sent: 500 };
+  assert.equal(await t.run(), 0);
+  assert.deepEqual(fake.messages, []);
+  assert.deepEqual(fake.pings, ['/hc/abc']);
+  assert.match(t.logLines.at(-1), /OK: Strona testowa: PL OK .* \|\| newsletter Strona testowa: wysyłka trwa, wysłane 500 z 6432, czeka 5932, nieudane 0, niepewne 0, w 24 godz\. 500 z 2000 \| sygnał życia: wysłany$/);
+  assert.equal(fake.newsSeen.length, 1);
+  assert.equal(fake.newsSeen[0].token, NEWS_TOKEN);
+  assert.match(fake.newsSeen[0].query, /^\?nc=\w+$/);
+  assert.match(fake.newsSeen[0].agent, /KalmedMonitor/);
+  assert.match(fake.pingBodies[0], /newsletter Strona testowa: wysyłka trwa/);
+
+  // Outside the sending hours and with the daily cap used up, the log says why nothing moves.
+  fake.news = { sent: 2000, day: 2000 };
+  assert.equal(await t.run(), 0);
+  assert.match(t.logLines.at(-1), /w 24 godz\. 2000 z 2000 \(limit dobowy wyczerpany\)/);
+  fake.news = { sent: 2000, inside: false };
+  assert.equal(await t.run(), 0);
+  assert.match(t.logLines.at(-1), /\(poza godzinami wysyłki\)/);
+  assert.notEqual(fake.newsSeen[1].query, fake.newsSeen[0].query, 'a new address every pass, so no cache can answer');
+  assert.deepEqual(fake.messages, []);
+  assert.ok(!t.logLines.join('\n').includes(NEWS_TOKEN));
+});
+
+test('site without a newsletter block: its status address is never asked; a site with no sending at all says so in the log only', async () => {
+  let t = setup({ sites: [clinic()] });
+  fake.news = {};
+  assert.equal(await t.run(), 0);
+  assert.equal(fake.newsSeen.length, 0);
+  assert.doesNotMatch(t.logLines.at(-1), /newsletter/);
+
+  t = newsSetup({ settings: REPORT });
+  fake.news = { campaign: null };
+  assert.equal(await t.run({}, at('2026-12-19T09:05:20Z')), 0);
+  assert.match(t.logLines.at(-1), /newsletter Strona testowa: żadnej wysyłki/);
+  assert.equal(fake.messages.length, 1);
+  assert.doesNotMatch(fake.messages[0], /Newsletter/, 'no line in the morning report when there is nothing to say');
+});
+
+test('paused sending: told at once with the reason, the heartbeat stays good; reminder only inside the sending hours; good news when it runs again', async () => {
+  const t = newsSetup();
+  fake.news = { sent: 500 };
+  assert.equal(await t.run(), 0);
+  fake.news = { sent: 525, state: 'paused', reason: '5 wiadomości z rzędu nie wyszło. Ostatnia: odmowa dla jan.kowalski@example.test.' };
+  assert.equal(await t.run(), 0, 'news for the owner, not a failure of the site');
+  assert.equal(fake.messages.length, 1);
+  assert.match(fake.messages[0], /^🔴 Strona testowa: newsletter – wysyłka jest wstrzymana \(5 wiadomości z rzędu nie wyszło\. Ostatnia: odmowa dla \[adres\]\); wysłane 525 z 6432, czeka 5907\.\nGodzina: /);
+  assert.ok(!fake.messages[0].includes('@'), 'nothing that looks like an address goes to Telegram');
+  assert.equal(fake.pings.at(-1), '/hc/abc');
+  assert.match(t.logLines.at(-1), /KŁOPOT Z NEWSLETTEREM: Strona testowa: PL OK .* \|\| newsletter Strona testowa: KŁOPOT: wysyłka jest wstrzymana/);
+  assert.ok(!t.logLines.join('\n').includes('@'));
+
+  assert.equal(await t.run({}, later(60)), 0);
+  assert.equal(fake.messages.length, 1, 'no reminder after an hour');
+  fake.news = { ...fake.news, inside: false };
+  assert.equal(await t.run({}, later(181)), 0);
+  assert.equal(fake.messages.length, 1, 'no reminder outside the sending hours');
+  fake.news = { ...fake.news, inside: true };
+  assert.equal(await t.run({}, later(190)), 0);
+  assert.match(fake.messages[1], /^🔴 Strona testowa: newsletter nadal – wysyłka jest wstrzymana .*\nOd \d\d\.\d\d, \d\d:\d\d \(3 godz\. 10 min\)\.$/);
+
+  fake.news = { sent: 550 };
+  assert.equal(await t.run({}, later(200)), 0);
+  assert.match(fake.messages[2], /^🟢 Strona testowa: newsletter – kłopot minął\. Trwał ok\. 3 godz\. 20 min \(od \d\d\.\d\d, \d\d:\d\d\)\. Wysyłka trwa: wysłane 550 z 6432, czeka 5882\.$/);
+  assert.equal(await t.run({}, later(210)), 0);
+  assert.equal(fake.messages.length, 3);
+});
+
+test('messages that did not leave: told when their number grows, not more often than a reminder', async () => {
+  const t = newsSetup();
+  fake.news = { sent: 500, failed: 1 };
+  assert.equal(await t.run(), 0);
+  assert.match(fake.messages[0], /^🟠 Strona testowa: newsletter – wiadomości, które nie wyszły: nieudane 1, niepewne 0 \(wysłane 500 z 6432, czeka 5931\)\. Wysyłka idzie dalej\. Szczegóły: panel strony, Newsletter\.$/);
+  assert.equal(await t.run(), 0);
+  assert.equal(fake.messages.length, 1);
+
+  fake.news = { sent: 520, failed: 2, unknown: 1 };
+  assert.equal(await t.run({}, later(30)), 0);
+  assert.equal(fake.messages.length, 1, 'a row of refusals is not a message with every pass');
+  fake.news = { sent: 545, failed: 2, unknown: 1 };
+  assert.equal(await t.run({}, later(181)), 0);
+  assert.match(fake.messages[1], /nieudane 2, niepewne 1 .*Niepewna to wiadomość bez odpowiedzi Microsoft 365: nie wiadomo, czy doszła\. Wysyłka idzie dalej\./);
+  fake.news = { sent: 900, failed: 2, unknown: 1 };
+  assert.equal(await t.run({}, later(400)), 0);
+  assert.equal(fake.messages.length, 2, 'numbers that did not grow are not news');
+});
+
+test('queue that is free to send and does not move for 25 minutes: alarm; a queue held by its hours, its daily cap or a requested wait is not standing', async () => {
+  const t = newsSetup();
+  fake.news = { sent: 500, lastAgo: 20 * 3600 };
+  assert.equal(await t.run(), 0, 'a queue just let go is given time, however old its last message');
+  assert.equal(await t.run({}, later(10)), 0);
+  assert.equal(await t.run({}, later(20)), 0);
+  assert.deepEqual(fake.messages, []);
+  assert.equal(await t.run({}, later(26)), 0);
+  assert.match(fake.messages[0], /^🔴 Strona testowa: newsletter – kolejka stoi: od \d\d\.\d\d, \d\d:\d\d nic nie wyszło, a nic wysyłki nie wstrzymuje \(wysłane 500 z 6432, czeka 5932; WP-Cron strony nie działa\?\)\.\nGodzina: /);
+  fake.news = { sent: 525 };
+  assert.equal(await t.run({}, later(36)), 0);
+  assert.match(fake.messages[1], /kłopot minął/);
+  assert.equal(await t.run({}, later(46)), 0);
+  assert.equal(await t.run({}, later(56)), 0);
+  assert.equal(fake.messages.length, 2, 'the time is counted again from the last movement');
+
+  for (const held of [{ inside: false }, { day: 2000 }, { waitIn: 7200 }, { sent: 6432, waiting: 0 }]) {
+    const q = newsSetup();
+    fake.messages.length = 0;
+    fake.news = { sent: 500, ...held };
+    assert.equal(await q.run(), 0);
+    assert.equal(await q.run({}, later(40)), 0);
+    assert.equal(await q.run({}, later(80)), 0);
+    assert.ok(!fake.messages.some((m) => /kolejka stoi/.test(m)), JSON.stringify(held));
+  }
+});
+
+test('Microsoft asks the site to wait: told once, the sending goes on by itself', async () => {
+  const t = newsSetup();
+  fake.news = { sent: 500, waitIn: 1800 };
+  assert.equal(await t.run(), 0);
+  assert.match(fake.messages[0], /^🟠 Strona testowa: newsletter – Microsoft 365 poprosił o przerwę do \d\d\.\d\d, \d\d:\d\d; wysyłka ruszy dalej sama \(wysłane 500 z 6432, czeka 5932\)\.$/);
+  assert.match(t.logLines.at(-1), /\(przerwa na prośbę Microsoft 365\)/);
+  assert.equal(await t.run({}, later(10)), 0);
+  assert.equal(fake.messages.length, 1);
+});
+
+test('end of a sending: told once when the monitor saw it at work; a sending found finished is not news; the next sending starts anew', async () => {
+  const t = newsSetup();
+  fake.news = { sent: 6400 };
+  assert.equal(await t.run(), 0);
+  const done = { state: 'finished', sent: 6431, skipped: 1, waiting: 0, finishedAgo: 120 };
+  fake.news = done;
+  assert.equal(await t.run(), 0);
+  assert.match(fake.messages[0], /^🟢 Strona testowa: newsletter – wysyłka zakończona \d\d\.\d\d, \d\d:\d\d: wysłane 6431 z 6432, nieudane 0, niepewne 0, pominięte 1\.$/);
+  assert.match(t.logLines.at(-1), /OK: .* newsletter Strona testowa: ostatnia wysyłka zakończona, wysłane 6431 z 6432, nieudane 0, niepewne 0 \|/);
+  assert.equal(await t.run(), 0);
+  assert.equal(fake.messages.length, 1);
+
+  // The next issue: what was told about the old sending no longer counts.
+  fake.news = { started: '2027-01-10T09:00:00Z', sent: 25, failed: 1 };
+  assert.equal(await t.run(), 0);
+  assert.match(fake.messages[1], /nieudane 1, niepewne 0/);
+  fake.news = { started: '2027-01-10T09:00:00Z', state: 'finished', sent: 6429, failed: 1, unknown: 2, waiting: 0, finishedAgo: 60 };
+  assert.equal(await t.run(), 0);
+  assert.match(fake.messages.at(-1), /^🟡 Strona testowa: newsletter – wysyłka zakończona .*: wysłane 6429 z 6432, nieudane 1, niepewne 2, pominięte 0\.$/);
+
+  const found = newsSetup();
+  fake.messages.length = 0;
+  fake.news = done;
+  assert.equal(await found.run(), 0);
+  assert.deepEqual(fake.messages, []);
+
+  // Paused by hand and then ended before its end: the problem is over and the end is told.
+  const cut = newsSetup();
+  fake.news = { sent: 100, state: 'paused', reason: 'Wstrzymana ręcznie.' };
+  assert.equal(await cut.run(), 0);
+  assert.match(fake.messages[0], /wysyłka jest wstrzymana \(Wstrzymana ręcznie\); wysłane 100 z 6432, czeka 6332\./);
+  fake.news = { sent: 100, state: 'cancelled', cancelled: 6332, waiting: 0, finishedAgo: 30 };
+  assert.equal(await cut.run(), 0);
+  assert.equal(fake.messages.length, 3);
+  assert.match(fake.messages[1], /^🟠 Strona testowa: newsletter – wysyłka przerwana przed końcem \d\d\.\d\d, \d\d:\d\d: wysłane 100 z 6432, nie dostało 6332, nieudane 0, niepewne 0, pominięte 0\.$/);
+  assert.match(fake.messages[2], /^🟢 Strona testowa: newsletter – kłopot minął\. Trwał ok\. 1 min \(od \d\d\.\d\d, \d\d:\d\d\)\.$/);
+});
+
+test('newsletter status that cannot be read: told after the third pass in a row, then the good news; a module that is not loaded is told at once', async () => {
+  let t = newsSetup();
+  fake.news = { status: 503 };
+  assert.equal(await t.run(), 0);
+  assert.equal(fake.newsSeen.length, 2, 'a server error is asked about twice in one pass');
+  assert.match(t.logLines.at(-1), /newsletter Strona testowa: stan nieodczytany \(HTTP 503\), z rzędu: 1/);
+  assert.equal(await t.run(), 0);
+  assert.deepEqual(fake.messages, []);
+  assert.equal(await t.run(), 0);
+  assert.match(fake.messages[0], /^🔴 Strona testowa: newsletter – monitor nie może odczytać stanu wysyłki \(HTTP 503\); przejść z rzędu: 3\.\nGodzina: /);
+  assert.equal(await t.run({}, later(400)), 0);
+  assert.equal(fake.messages.length, 1, 'no reminder while the sending hours cannot be read');
+  fake.news = { sent: 500 };
+  assert.equal(await t.run({}, later(410)), 0);
+  assert.match(fake.messages[1], /newsletter – kłopot minął\. .* Wysyłka trwa: wysłane 500 z 6432, czeka 5932\.$/);
+
+  t = newsSetup();
+  fake.news = null;
+  assert.equal(await t.run(), 0);
+  assert.match(t.logLines.at(-1), /newsletter Strona testowa: stan nieodczytany \(HTTP 404\)/);
+
+  t = newsSetup({ env: { [NEWS_ENV]: 'WRONG-TOKEN-000-0123456789-0123456789' } });
+  fake.news = {};
+  assert.equal(await t.run(), 0);
+  assert.match(t.logLines.at(-1), /newsletter Strona testowa: stan nieodczytany \(HTTP 403\)/);
+  assert.ok(!t.logLines.join('\n').includes('WRONG-TOKEN-000'));
+
+  fake.newsSeen.length = 0;
+  t = newsSetup({ env: {} });
+  assert.equal(await t.run(), 0);
+  assert.match(t.logLines.at(-1), /stan nieodczytany \(brak tokenu na maszynie monitora \(zmienna KALMED_MONITOR_NEWSLETTER_TOKEN_STRONA\)\)/);
+  assert.equal(fake.newsSeen.length, 0);
+
+  t = newsSetup();
+  fake.news = { status: 200, text: '<html>strona logowania</html>' };
+  assert.equal(await t.run(), 0);
+  assert.match(t.logLines.at(-1), /stan nieodczytany \(odpowiedź nie jest w formacie JSON\)/);
+  fake.news = { status: 200, text: '{"time":"2026-12-18T09:00:00Z","module":true}' };
+  assert.equal(await t.run(), 0);
+  assert.match(t.logLines.at(-1), /stan nieodczytany \(odpowiedź w nieznanym układzie\), z rzędu: 2/);
+
+  fake.messages.length = 0;
+  t = newsSetup();
+  fake.news = { module: false };
+  assert.equal(await t.run(), 0);
+  assert.match(fake.messages[0], /^🔴 Strona testowa: newsletter – moduł newslettera nie jest wczytany na stronie\.\nGodzina: /);
+});
+
+test('broken site: its newsletter is not judged, only the site is reported', async () => {
+  const t = newsSetup();
+  fake.news = { sent: 500, state: 'paused', reason: 'Wstrzymana ręcznie.' };
+  fake.mode = 'contact-broken';
+  for (let i = 0; i < 4; i++) assert.equal(await t.run(), 1);
+  assert.equal(fake.messages.length, 1);
+  assert.doesNotMatch(fake.messages[0], /newsletter/);
+  assert.match(t.logLines.at(-1), /newsletter Strona testowa: nie oceniany \(strona nie działa\)/);
+});
+
+test('alarm and good news about the newsletter that Telegram refused are sent with the next pass', async () => {
+  const t = newsSetup();
+  fake.news = { sent: 500, state: 'paused', reason: 'Wstrzymana ręcznie.', inside: false };
+  fake.telegramStatus = 500;
+  assert.equal(await t.run(), 2);
+  assert.deepEqual(fake.messages, []);
+  assert.match(t.logLines.at(-1), /newsletter Strona testowa: KŁOPOT: .* \| Telegram: NIE WYSŁANO/);
+  fake.telegramStatus = 200;
+  assert.equal(await t.run(), 0);
+  assert.match(fake.messages[0], /newsletter nadal – wysyłka jest wstrzymana/);
+  assert.equal(await t.run(), 0);
+  assert.equal(fake.messages.length, 1);
+
+  fake.news = { sent: 6431, state: 'finished', skipped: 1, waiting: 0, finishedAgo: 60 };
+  fake.telegramStatus = 500;
+  assert.equal(await t.run(), 2);
+  fake.telegramStatus = 200;
+  assert.equal(await t.run(), 0);
+  assert.equal(fake.messages.filter((m) => /wysyłka zakończona/.test(m)).length, 1);
+  assert.equal(fake.messages.filter((m) => /kłopot minął/.test(m)).length, 1);
+  assert.equal(await t.run(), 0);
+  assert.equal(fake.messages.length, 3);
+});
+
+test('morning report has a line for the newsletter while a sending is on, once after its end, and none afterwards', async () => {
+  let t = newsSetup({ settings: REPORT });
+  fake.news = { sent: 2000, day: 2000, lastAgo: 320 };
+  assert.equal(await t.run({}, at('2026-12-19T09:05:20Z')), 0);
+  assert.match(fake.messages[0], /^🟢 Raport poranny 19\.12, 09:05\n127\.0\.0\.1:\d+ – żadnych błędów \(sprawdzeń: 1\)\nNewsletter 127\.0\.0\.1:\d+ – wysyłka trwa: wysłane 2000 z 6432; czeka 4432; nieudane 0; niepewne 0; ostatnia wiadomość 19\.12, 09:00$/);
+
+  fake.news = { sent: 6431, state: 'finished', skipped: 1, waiting: 0, finishedAgo: 620 };
+  assert.equal(await t.run({}, at('2026-12-21T11:35:20Z')), 0);
+  assert.match(fake.messages[1], /newsletter – wysyłka zakończona/);
+  assert.match(fake.messages[2], /^🟢 Raport poranny 21\.12, 11:35\n.*\nNewsletter 127\.0\.0\.1:\d+ – wysyłka zakończona 21\.12, 11:25: wysłane 6431 z 6432; nieudane 0; niepewne 0; pominięte 1$/);
+  assert.equal(await t.run({}, at('2026-12-22T09:05:20Z')), 0);
+  assert.match(fake.messages[3], /^🟢 Raport poranny 22\.12, 09:05\n/);
+  assert.doesNotMatch(fake.messages[3], /Newsletter/);
+
+  // A paused sending that lasts, one that began and ended between two reports, messages that did
+  // not leave, and a status that was never read.
+  fake.messages.length = 0;
+  t = newsSetup({ settings: REPORT });
+  const paused = { sent: 700, failed: 5, state: 'paused', reason: '5 wiadomości z rzędu nie wyszło.' };
+  fake.news = { sent: 500 };
+  assert.equal(await t.run({}, at('2026-12-19T09:05:20Z')), 0);
+  fake.news = paused;
+  assert.equal(await t.run({}, at('2026-12-19T12:05:20Z')), 0);
+  assert.equal(await t.run({}, at('2026-12-20T09:05:20Z')), 0);
+  assert.match(fake.messages.at(-1), /^🔴 Raport poranny 20\.12, 09:05\n.*\nNewsletter 127\.0\.0\.1:\d+ – KŁOPOT trwa od 19\.12, 12:05: wysyłka jest wstrzymana \(5 wiadomości z rzędu nie wyszło\); wysłane 700 z 6432, czeka 5727$/);
+  fake.news = { sent: 900, failed: 5 };
+  assert.equal(await t.run({}, at('2026-12-20T10:05:20Z')), 0);
+  fake.news = paused;
+  assert.equal(await t.run({}, at('2026-12-20T12:05:20Z')), 0);
+  fake.news = { sent: 900, failed: 5 };
+  assert.equal(await t.run({}, at('2026-12-20T13:05:20Z')), 0);
+  fake.news = { sent: 925, failed: 5, lastAgo: 140 };
+  assert.equal(await t.run({}, at('2026-12-21T09:05:20Z')), 0);
+  assert.match(fake.messages.at(-1), /^🟡 Raport poranny 21\.12, 09:05\n.*\nNewsletter 127\.0\.0\.1:\d+ – uwaga, wysyłka trwa: wysłane 925 z 6432; czeka 5502; nieudane 5; niepewne 0; ostatnia wiadomość 21\.12, 09:03; kłopotów od poprzedniego raportu: 1$/);
+
+  fake.messages.length = 0;
+  t = newsSetup({ settings: REPORT });
+  fake.news = null;
+  assert.equal(await t.run({}, at('2026-12-19T09:05:20Z')), 0);
+  assert.match(fake.messages[0], /^🟡 Raport poranny 19\.12, 09:05\n.*\nNewsletter 127\.0\.0\.1:\d+ – stanu wysyłki nie udało się odczytać \(HTTP 404\)$/);
+});
+
+test('mail and newsletter of one site: both read in one pass, each with its own token; a mail problem still fails the pass', async () => {
+  const t = newsSetup({ site: { mail: { tokenEnv: 'KALMED_MONITOR_MAIL_TOKEN_SKLEP' } }, env: { [NEWS_ENV]: NEWS_TOKEN, KALMED_MONITOR_MAIL_TOKEN_SKLEP: MAIL_TOKEN } });
+  fake.mail = {};
+  fake.news = { sent: 500 };
+  assert.equal(await t.run(), 0);
+  assert.match(t.logLines.at(-1), /\|\| poczta Strona testowa: wysyłka włączona.* \|\| newsletter Strona testowa: wysyłka trwa/);
+  assert.equal(fake.mailSeen[0].token, MAIL_TOKEN);
+  assert.equal(fake.newsSeen[0].token, NEWS_TOKEN);
+
+  fake.mail = { sending: false, switchedOn: false };
+  fake.news = { sent: 500, state: 'paused', reason: 'Wstrzymana ręcznie.' };
+  assert.equal(await t.run(), 1);
+  assert.equal(fake.pings.at(-1), '/hc/abc/fail');
+  assert.equal(fake.messages.length, 2);
+  assert.match(t.logLines.at(-1), /^\S+ KŁOPOT Z POCZTĄ: /);
+});
+
+test('newsletter block with a mistake is refused with a clear reason', () => {
+  const site = (newsletter) => ({ baseUrl: 'https://example.test', type: 'pages', newsletter, scenarios: [{ label: 'PL', pages: [{ path: '/' }] }] });
+  assert.throws(() => normalizeSite('x', site('tak')), /newsletter must be an object/);
+  assert.throws(() => normalizeSite('x', site({})), /newsletter\.tokenEnv/);
+  assert.throws(() => normalizeSite('x', site({ tokenEnv: 'the-token-itself' })), /newsletter\.tokenEnv/);
+  assert.throws(() => normalizeSite('x', site({ tokenEnv: 'T', statusPath: 'wp-json/x' })), /newsletter\.statusPath/);
+  assert.throws(() => normalizeSite('x', site({ tokenEnv: 'T', standstillMinutes: 0 })), /newsletter\.standstillMinutes/);
+  assert.throws(() => normalizeSite('x', site({ tokenEnv: 'T', reminderMinutes: 'często' })), /newsletter\.reminderMinutes/);
+  assert.equal(normalizeSite('x', site({ tokenEnv: 'KALMED_MONITOR_NEWSLETTER_TOKEN_X' })).newsletter.tokenEnv, 'KALMED_MONITOR_NEWSLETTER_TOKEN_X');
 });
