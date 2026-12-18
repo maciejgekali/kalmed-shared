@@ -103,6 +103,8 @@ Do czasu kroku 3 plik `config/production/sites/ehr.json` celowo nie był w repoz
 
 Rachunek czasu (z laptopa, serwer deweloperski EHR): rezerwacja 3,9 s. Monitor przechodzi jedną przychodnię („Laboratory Tests”, jeden specjalista), więc najgorszy zwykły przypadek – brak terminu w dwóch miesiącach – to jedno otwarcie strony i dwa odczyty kalendarza (na produkcji odczyt kalendarza trwał 0,4–1,6 s, pomiar z 15.12.2026), czyli kilka sekund więcej. Gdy aplikacja nie odpowiada wcale, krok czeka najwyżej `stepTimeoutSeconds` (25 s) i scenariusz kończy się na pierwszym kroku; limit przejścia (175 s) działa jak dla pozostałych stron. Pomiar na maszynie (15.12.2026): przejście próbne samego EHR 4,7 s (rezerwacja 2,9 s, Node.js 1,8 s procesora); w przejściu z zegara rezerwacja EHR 2,6 s, całe przejście z trzema stronami 44 s (przed dodaniem EHR: 42 s).
 
+**Wersja 2.6.0 (18.12.2026, newsletter strony; w repozytorium od commita `c18dabd`, na maszynie jeszcze nie):** numer wersji w `package-lock.json` się zmienił, więc po wysyłce trzeba wykonać `npm ci` jak wyżej (Playwright ten sam, przeglądarka zostaje). Dla strony z blokiem `newsletter` w pliku dochodzi jedno zwykłe zapytanie HTTPS na przejście do tej samej strony (`/wp-json/kalmed-newsletter/v1/status`), równolegle z pracą przeglądarki; bez nowych adresów wychodzących, minuty zegara i limit czasu bez zmian. Dopóki żaden plik strony nie ma bloku, monitor sprawdza wszystko jak 2.5.0. Nowa wartość w pliku sekretów: `KALMED_MONITOR_NEWSLETTER_TOKEN_KALMED` (część „Token odczytu stanu wysyłki newslettera” niżej). Kolejność, której nie wolno odwrócić: token na maszynie, jego skrót w kodzie strony i wdrożenie, dopiero potem blok w `config/production/sites/kalmed.json` i wysyłka kodu. Stan: `HANDOVER.md` repozytorium.
+
 ## Pierwsza instalacja (wszystkie kroki wykonane 04.12.2026)
 
 Wszystko jako `kalmedmon`, poza minutami 58–02. W każdej sesji najpierw: `export TMPDIR=$HOME/tmp PATH=$HOME/node/bin:$PATH; mkdir -p $TMPDIR`.
@@ -205,6 +207,16 @@ add_filter( 'kalmed_mail_status_token_hashes', static fn( array $hashes ): array
 **B. Token powstaje w panelu strony.** KAL-Med → Poczta → „Utwórz token”; token jest pokazywany raz i właściciel wkleja go do pliku sekretów (`nano`, jak w części C wyżej) w wierszu `KALMED_MONITOR_MAIL_TOKEN_APTEKA=`.
 
 Kolejność przy pierwszym włączeniu: najpierw wtyczka 0.2.0 i token po stronie sklepu, potem wartość na maszynie, na końcu blok `mail` w `config/production/sites/apteka.json` i wysyłka kodu. Blok dodany wcześniej da po trzech przejściach alarm „monitor nie może odczytać stanu poczty”.
+
+## Token odczytu stanu wysyłki newslettera (od wersji 2.6.0)
+
+Strona z blokiem `newsletter` w swoim pliku potrzebuje na maszynie tokenu, po którym jej adres stanu wysyłki wpuszcza monitor. To osobny token, inny niż token poczty tej strony. Powstaje na maszynie i jej nie opuszcza; polecenie dopisuje go do pliku sekretów i wypisuje tylko skrót SHA-256, który nie jest sekretem:
+
+```text
+ssh -i ~/.ssh/kalmed_monitor_vps kalmedmon@178.32.38.238 "T=\$(openssl rand -hex 32) && printf 'KALMED_MONITOR_NEWSLETTER_TOKEN_KALMED=%s\n' \"\$T\" >> ~/.config/kalmed-monitor/env && printf '%s' \"\$T\" | sha256sum | cut -d' ' -f1"
+```
+
+Na kalmed.co.uk skrót trafia do stałej `TOKEN_HASHES` w pliku `includes/newsletter-status.php` własnej wtyczki strony (lista: obok skrótu tokenu, którym stan czyta projekt strony) i wymaga wdrożenia tego pliku. Bez tokenu albo ze złym tokenem adres odpowiada 403. Kolejność: token, skrót na stronie, potem blok w pliku strony i wysyłka kodu; blok dodany wcześniej da po trzech przejściach wiadomość „monitor nie może odczytać stanu wysyłki”.
 
 ## Obsługa
 
