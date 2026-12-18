@@ -50,6 +50,8 @@ Strona przychodni nie ma sklepu, więc monitor niczego nie klika: w każdym prze
 
 Od 09.12.2026 plik strony ma też blok `mail`: w każdym przejściu monitor czyta stan poczty strony (wtyczka KAL-Med Mail 0.2.0; opis i alarmy: część „Poczta strony (blok `mail`)” niżej). Token leży na maszynie w zmiennej `KALMED_MONITOR_MAIL_TOKEN_KALMED`, a jego skrót w module `mail-monitor.php` własnej wtyczki strony. Adres stanu działa na tej stronie tylko pod `/wp-json/…` (pod `/en/wp-json/…` jest 404), czyli pod adresem domyślnym.
 
+Od 18.12.2026 plik strony ma też blok `newsletter`: w każdym przejściu monitor czyta stan wysyłki newslettera przychodni (moduł `newsletter-status.php` własnej wtyczki strony; opis i wiadomości: część „Newsletter strony (blok `newsletter`)” niżej). Token leży na maszynie w zmiennej `KALMED_MONITOR_NEWSLETTER_TOKEN_KALMED`, a jego skrót w stałej `TOKEN_HASHES` tego modułu (wtyczka strony 0.131.0).
+
 Na każdym z tych adresów działa wykrywanie zepsutego stylu (część niżej) z regułami tej strony:
 
 - co najmniej 3200 reguł CSS (strony mają ich 6400–6800);

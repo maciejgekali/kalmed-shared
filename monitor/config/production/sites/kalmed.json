@@ -6,6 +6,9 @@
   "mail": {
     "tokenEnv": "KALMED_MONITOR_MAIL_TOKEN_KALMED"
   },
+  "newsletter": {
+    "tokenEnv": "KALMED_MONITOR_NEWSLETTER_TOKEN_KALMED"
+  },
   "style": {
     "minRules": 3200,
     "checks": [
