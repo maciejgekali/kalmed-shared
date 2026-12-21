@@ -3,8 +3,8 @@
  * WooCommerce: the shop page as the archive of products in each language, the cart in the
  * language of the page, the language of an order, names of delivery methods.
  *
- * Not here yet (version 0.1.0): keeping stock, prices and other shared fields equal between the
- * language versions of a product, e-mails in the language of the order.
+ * Keeping stock, prices and other shared fields equal between the language versions of a
+ * product is in ProductSync; e-mails in the language of the order are in OrderEmails.
  *
  * @package KalmedLanguages
  */

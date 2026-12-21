@@ -49,6 +49,43 @@ final class Cli {
 	}
 
 	/**
+	 * Lists the products whose language versions differ in a field the plugin keeps equal
+	 * (price, SKU, stock, images, categories …). Reads only.
+	 *
+	 * The next save of such a product copies the field from the version in the default language
+	 * to the others. Run it before the plugin takes over from WPML to see what that would change.
+	 *
+	 * @subcommand check-products
+	 */
+	public function check_products(): void {
+		global $wpdb;
+
+		if ( ! Languages::booted() || ! class_exists( ProductSync::class ) || ! function_exists( 'wc_get_product' ) ) {
+			\WP_CLI::error( 'Wtyczka nie pracuje na tej kopii albo brak WooCommerce.' );
+		}
+		$table = Settings::table( 'translations' );
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery
+		$ids = $wpdb->get_col( $wpdb->prepare( "SELECT x.element_id FROM {$table} x JOIN {$wpdb->posts} p ON p.ID = x.element_id AND p.post_status <> 'trash' WHERE x.element_type IN ('post_product','post_product_variation') AND x.language_code = %s ORDER BY x.element_id", Languages::default() ) );
+		$checked = 0;
+		$fields  = [];
+		foreach ( $ids as $id ) {
+			$differences = ProductSync::differences( (int) $id );
+			++$checked;
+			foreach ( $differences as $language => $names ) {
+				$other = Translations::post_version( (int) $id, (string) $language );
+				\WP_CLI::line( '#' . $id . ' / #' . $other . ' [' . $language . ']: ' . implode( ', ', $names ) );
+				foreach ( $names as $name ) {
+					$fields[ $name ] = ( $fields[ $name ] ?? 0 ) + 1;
+				}
+			}
+		}
+		arsort( $fields );
+		\WP_CLI::line( '' );
+		\WP_CLI::line( 'Sprawdzonych produktów i wariantów w języku domyślnym: ' . $checked );
+		\WP_CLI::line( 'Pola z różnicą: ' . ( $fields ? implode( ', ', array_map( static fn( $name, $count ) => $name . ' (' . $count . ')', array_keys( $fields ), $fields ) ) : 'brak – wszystkie wersje równe' ) );
+	}
+
+	/**
 	 * Shows whether the plugin is working and with which settings.
 	 */
 	public function status(): void {
@@ -82,6 +119,8 @@ final class Cli {
 			$lines['Opcje z tłumaczonym tekstem']   = implode( ', ', $settings['option_texts'] );
 			$lines['Menu z pozycją zmiany języka']  = implode( ', ', array_map( static fn( $id, $position ) => $id . ' (' . ( 'before' === $position ? 'na początku' : 'na końcu' ) . ')', array_keys( $settings['switcher_menus'] ), $settings['switcher_menus'] ) ) ?: 'brak';
 			$lines['Lista języków w stopce']        = $settings['switcher_footer'] ? 'tak' : 'nie';
+			$lines['Pola kopiowane między wersjami'] = $settings['copied_meta'] ? count( $settings['copied_meta'] ) . ': ' . implode( ', ', $settings['copied_meta'] ) : 'brak (listę da się odczytać tylko przy włączonym WPML)';
+			$lines['Kosz i usuwanie razem z wersjami'] = $settings['sync_delete'] ? 'tak' : 'nie';
 		}
 		$table = Settings::table( 'translations' );
 		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery

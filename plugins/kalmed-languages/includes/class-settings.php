@@ -176,6 +176,13 @@ final class Settings {
 			}
 		}
 
+		$copied_meta = [];
+		foreach ( is_array( $raw['copied_meta'] ?? null ) ? $raw['copied_meta'] : [] as $key ) {
+			if ( is_string( $key ) && '' !== $key && strlen( $key ) <= 255 ) {
+				$copied_meta[] = $key;
+			}
+		}
+
 		return [
 			'version'      => 1,
 			'default'      => $default,
@@ -186,6 +193,10 @@ final class Settings {
 			'option_texts' => array_values( array_unique( $option_texts ) ),
 			'switcher_menus'  => $menus,
 			'switcher_footer' => ! empty( $raw['switcher_footer'] ),
+			// Custom fields that are the same in every version of a post (WPML: "copy").
+			'copied_meta'  => array_values( array_unique( $copied_meta ) ),
+			// Whether moving a post to the trash, restoring it and deleting it takes its versions along.
+			'sync_delete'  => ! empty( $raw['sync_delete'] ),
 			'imported'     => isset( $raw['imported'] ) ? (string) $raw['imported'] : '',
 		];
 	}
@@ -326,6 +337,25 @@ final class Settings {
 		}
 		$footer = is_array( $switcher ) && isset( $switcher['statics']['footer'] ) && ! empty( $slot( $switcher['statics']['footer'] )['show'] );
 
+		// Custom fields WPML copies from the original to its translations (mode 1 of 0 = leave,
+		// 1 = copy, 2 = translate, 3 = copy once). WPML does not store this list: it puts it
+		// together while it works, from the configuration files of the active plugins, and shows
+		// it in its settings only then. With WPML switched off the list saved earlier is kept.
+		$copied_meta = [];
+		$fields      = $wpml['translation-management']['custom_fields_translation'] ?? null;
+		if ( is_array( $fields ) ) {
+			foreach ( $fields as $key => $mode ) {
+				if ( 1 === (int) $mode ) {
+					$copied_meta[] = (string) $key;
+				}
+			}
+			sort( $copied_meta );
+		} else {
+			$copied_meta = ( self::get() ?? [] )['copied_meta'] ?? [];
+			$notes[]     = 'Listy pól kopiowanych między wersjami nie da się odczytać przy wyłączonym WPML (WPML składa ją w trakcie pracy z plików konfiguracyjnych wtyczek). '
+				. ( $copied_meta ? 'Zostaje lista zapisana wcześniej: ' . count( $copied_meta ) . ' pól.' : 'Lista jest pusta – uruchom import raz przy włączonym WPML. Pola WooCommerce (cena, stan, SKU…) są przenoszone niezależnie od tej listy.' );
+		}
+
 		$settings = self::normalize(
 			[
 				'default'      => (string) $wpml['default_language'],
@@ -336,6 +366,8 @@ final class Settings {
 				'option_texts' => $option_texts,
 				'switcher_menus'  => $menus,
 				'switcher_footer' => $footer,
+				'copied_meta'  => $copied_meta,
+				'sync_delete'  => ! empty( $wpml['sync_delete'] ),
 				'imported'     => gmdate( 'Y-m-d H:i' ) . ' UTC, z ustawień WPML',
 			]
 		);

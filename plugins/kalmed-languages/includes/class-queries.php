@@ -32,14 +32,24 @@ final class Queries {
 		'woocommerce_refund_returns_page_id',
 	];
 
+	/** Argument of a term query that asks for terms of every language. */
+	public const ALL_LANGUAGES = 'kalmed_languages_all';
+
 	/** Above zero while an option is read as stored. */
 	private static int $raw = 0;
+
+	/** Above zero while options are translated even on a screen of the panel. */
+	private static int $forced = 0;
+
+	/** Above zero while queries show only the content of the language in force, without the fallback. */
+	private static int $strict = 0;
 
 	public static function register(): void {
 		add_filter( 'posts_join', [ self::class, 'posts_join' ], 10, 2 );
 		add_filter( 'posts_where', [ self::class, 'posts_where' ], 10, 2 );
 		add_filter( 'the_posts', [ self::class, 'prime' ], 1 );
 		add_filter( 'terms_clauses', [ self::class, 'terms_clauses' ], 10, 3 );
+		add_filter( 'term_exists_default_query_args', [ self::class, 'term_exists_args' ] );
 		add_filter( 'theme_mod_nav_menu_locations', [ self::class, 'menu_locations' ] );
 		add_filter( 'wp_nav_menu_args', [ self::class, 'menu_args' ] );
 		add_filter( 'wp_get_nav_menu_object', [ self::class, 'menu_object' ] );
@@ -101,12 +111,22 @@ final class Queries {
 		$parts = [ "{$alias}.language_code = '{$language}'", "{$column} NOT IN ({$all})" ];
 		if ( $language === $default ) {
 			$parts[] = "{$alias}.language_code IS NULL";
-		} elseif ( '' !== $fallback ) {
+		} elseif ( '' !== $fallback && 0 === self::$strict ) {
 			// Kinds shown in the default language where the version is missing.
 			$parts[] = "( {$column} IN ({$fallback}) AND ( {$alias}.language_code IS NULL OR ( {$alias}.language_code = '{$default}' AND NOT EXISTS ( SELECT 1 FROM {$table} kl_other WHERE kl_other.trid = {$alias}.trid AND kl_other.element_type = {$alias}.element_type AND kl_other.language_code = '{$language}' AND kl_other.element_id IS NOT NULL ) ) ) )";
 		}
 
 		return '( ' . implode( ' OR ', $parts ) . ' )';
+	}
+
+	/**
+	 * While content is being created in a language, a lookup must find only what really is in that
+	 * language. Without this the English category "Uncategorized" could not be created while the
+	 * Polish one of the same name, shown on English pages for want of a version, is in the way.
+	 * Every call with true needs its call with false.
+	 */
+	public static function strict( bool $on ): void {
+		self::$strict = max( 0, self::$strict + ( $on ? 1 : -1 ) );
 	}
 
 	// Posts.
@@ -185,6 +205,14 @@ final class Queries {
 		if ( ! is_array( $clauses ) || Languages::ALL === Languages::current() ) {
 			return $clauses;
 		}
+		// WordPress's own question "does the term with this id exist?" (term_exists(): asked before
+		// a term is given to a post, changed or deleted) must see the terms of every language –
+		// otherwise a category of the English version could not be set or deleted from a Polish
+		// screen. The question is marked in term_exists_args(). Asked by name it stays narrowed: a
+		// tag typed on an English product must not turn out to be the Polish tag of the same name.
+		if ( is_array( $args ) && ! empty( $args[ self::ALL_LANGUAGES ] ) && ! empty( $args['include'] ) ) {
+			return $clauses;
+		}
 		// Terms of given posts are already in the language of those posts.
 		if ( is_array( $args ) && ! empty( $args['object_ids'] ) ) {
 			return $clauses;
@@ -200,6 +228,20 @@ final class Queries {
 		$clauses['where'] = ( $clauses['where'] ?? '' ) . ' AND ' . self::condition( 'kl_tt', 'tt.taxonomy', $modes );
 
 		return $clauses;
+	}
+
+	/**
+	 * Marks the query term_exists() makes, so that terms_clauses() leaves it alone.
+	 *
+	 * @param mixed $defaults
+	 * @return mixed
+	 */
+	public static function term_exists_args( $defaults ) {
+		if ( is_array( $defaults ) ) {
+			$defaults[ self::ALL_LANGUAGES ] = true;
+		}
+
+		return $defaults;
 	}
 
 	// Options and menus.
@@ -224,7 +266,16 @@ final class Queries {
 	 * save the translated value over the original.
 	 */
 	public static function translates_options(): bool {
-		return 0 === self::$raw && Languages::ALL !== Languages::current() && ( ! is_admin() || wp_doing_ajax() );
+		return 0 === self::$raw && Languages::ALL !== Languages::current() && ( self::$forced > 0 || ! is_admin() || wp_doing_ajax() );
+	}
+
+	/**
+	 * Turns the translation of options on for a piece of work that runs on a screen of the panel
+	 * but writes for a reader, not for a settings form: an e-mail sent when an order's status is
+	 * changed. Every call with true needs its call with false.
+	 */
+	public static function force_options( bool $on ): void {
+		self::$forced = max( 0, self::$forced + ( $on ? 1 : -1 ) );
 	}
 
 	/**

@@ -164,6 +164,139 @@ final class Translations {
 		}
 	}
 
+	// Writing.
+
+	/**
+	 * Gives an element its language and its group.
+	 *
+	 * With $trid = 0 a new element starts a group of its own and an element that already has a row
+	 * keeps its group. With a $trid the element joins that group, as the version in $language; the
+	 * call fails when the group already has another element in that language.
+	 *
+	 * Finding the next free group number and inserting the row happen under one named database
+	 * lock: two requests that created elements at the same moment would otherwise get the same
+	 * number and become "versions" of each other.
+	 *
+	 * @param string|null $source Language the version was made from; null for the first element of a group.
+	 * @return int The element's trid; 0 when nothing was written.
+	 */
+	public static function assign( string $kind, int $id, string $language, int $trid = 0, ?string $source = null ): int {
+		global $wpdb;
+
+		if ( $id <= 0 || '' === $kind || strlen( $kind ) > 60 || ! Languages::is_language( $language ) ) {
+			return 0;
+		}
+		if ( null !== $source && ( ! Languages::is_language( $source ) || $source === $language ) ) {
+			$source = null;
+		}
+		$table = Settings::table( 'translations' );
+
+		// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery
+		if ( '1' !== (string) $wpdb->get_var( "SELECT GET_LOCK('kalmed_languages_trid', 10)" ) ) {
+			return 0;
+		}
+		try {
+			$existing = $wpdb->get_row( $wpdb->prepare( "SELECT translation_id, trid, language_code, source_language_code FROM {$table} WHERE element_id = %d AND element_type = %s LIMIT 1", $id, $kind ) );
+			if ( $existing && 0 === $trid && null === $source && $existing->source_language_code !== $language ) {
+				// Only the language changes: what the element was made from stays as recorded.
+				$source = $existing->source_language_code;
+			}
+			$target   = $trid > 0 ? $trid : ( $existing ? (int) $existing->trid : 0 );
+
+			if ( $target > 0 ) {
+				// The place of this language in the group must be free, or already this element's.
+				$holder = $wpdb->get_var( $wpdb->prepare( "SELECT element_id FROM {$table} WHERE trid = %d AND language_code = %s AND element_type = %s LIMIT 1", $target, $language, $kind ) );
+				if ( null !== $holder && (int) $holder !== $id ) {
+					return 0;
+				}
+				// A group number belongs to one kind of element.
+				$foreign = $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$table} WHERE trid = %d AND element_type <> %s", $target, $kind ) );
+				if ( (int) $foreign > 0 ) {
+					return 0;
+				}
+			} else {
+				$target = 1 + (int) $wpdb->get_var( "SELECT MAX(trid) FROM {$table}" );
+			}
+
+			if ( $existing ) {
+				$done = $wpdb->update(
+					$table,
+					[
+						'trid'                 => $target,
+						'language_code'        => $language,
+						'source_language_code' => $source,
+					],
+					[ 'translation_id' => (int) $existing->translation_id ]
+				);
+			} else {
+				$done = $wpdb->insert(
+					$table,
+					[
+						'element_type'         => $kind,
+						'element_id'           => $id,
+						'trid'                 => $target,
+						'language_code'        => $language,
+						'source_language_code' => $source,
+					]
+				);
+			}
+		} finally {
+			$wpdb->query( "SELECT RELEASE_LOCK('kalmed_languages_trid')" );
+		}
+		// phpcs:enable
+
+		self::flush();
+
+		return false === $done ? 0 : $target;
+	}
+
+	/**
+	 * Makes $id the version of $source_id in $language: same kind, the group of $source_id.
+	 *
+	 * @return int The group's trid; 0 when the source has no language or the place is taken.
+	 */
+	public static function link( string $kind, int $id, int $source_id, string $language ): int {
+		$source = self::row( $kind, $source_id );
+		if ( ! $source || $id === $source_id ) {
+			return 0;
+		}
+
+		$trid = self::assign( $kind, $id, $language, (int) $source->trid, (string) $source->language_code );
+		if ( $trid ) {
+			/**
+			 * An element has just become the language version of another one.
+			 *
+			 * @param string $kind      "post_product", "tax_product_cat" …
+			 * @param int    $id        The new version (for a term: its term_taxonomy_id).
+			 * @param int    $source_id The element it is a version of.
+			 * @param string $language  Language of the new version.
+			 */
+			do_action( 'kalmed_languages_linked', $kind, $id, $source_id, $language );
+		}
+
+		return $trid;
+	}
+
+	/**
+	 * Forgets an element that no longer exists.
+	 */
+	public static function remove( string $kind, int $id ): void {
+		global $wpdb;
+
+		if ( $id <= 0 || '' === $kind ) {
+			return;
+		}
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$wpdb->delete(
+			Settings::table( 'translations' ),
+			[
+				'element_type' => $kind,
+				'element_id'   => $id,
+			]
+		);
+		self::flush();
+	}
+
 	// Posts.
 
 	public static function post_kind( int $post_id ): string {
