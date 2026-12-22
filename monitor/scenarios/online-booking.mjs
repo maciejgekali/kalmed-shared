@@ -2,6 +2,8 @@
 // (kalmedpro.co.uk/booking) in a real browser: clinic -> specialist -> visit mode -> service ->
 // calendar -> day -> time -> the form with the attendee's details. A site file can name one clinic
 // to walk ("clinic"); without it the clinics are tried in the order of the page.
+// A clinic that lets a patient choose several services at once shows the services as check boxes
+// with a "Continue" button: there the first service is ticked and "Continue" opens the calendar.
 // It stops at that form. It types nothing, submits nothing and never asks for the verification
 // code: the code, the temporary hold of the time slot and the e-mail all happen only after the
 // human check of the form, which the monitor cannot pass. So a pass leaves nothing in the calendar.
@@ -35,6 +37,8 @@ export const defaults = {
     practitioner: '[data-testid="booking-practitioner"]',
     mode: '[data-testid="booking-mode"]',
     service: '[data-testid="booking-service"]',
+    // Only on the services screen of a clinic with several services per booking
+    continue: '[data-testid="booking-continue"]',
     calendar: '[data-testid="booking-calendar"]',
     nextMonth: '[data-testid="booking-next-month"]',
     day: '[data-testid="booking-day"]',
@@ -166,6 +170,14 @@ export async function run({ page, site, sc, h }) {
     await shown(sel.service, 'listy usług');
     let calendar = page.waitForResponse(isCalendar, { timeout: h.stepTimeoutMs }).catch(() => null);
     await page.locator(sel.service).first().click();
+    // Several services per booking: the click above only ticked the first service, and the calendar
+    // opens after "Continue". The button is on the screen from the start (inactive until a service
+    // is ticked), so its presence tells the two kinds of screen apart without waiting.
+    const further = page.locator(sel.continue);
+    if (await further.count()) {
+      const pressed = await further.first().click({ timeout: h.stepTimeoutMs }).then(() => true, () => false);
+      if (!pressed) throw new StepFailure('site', 'po zaznaczeniu usługi przycisk „Continue” jest nieczynny (nie da się przejść do kalendarza)');
+    }
 
     h.step('kalendarz');
     const free = page.locator(`${sel.day}:not([disabled])`);

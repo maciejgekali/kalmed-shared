@@ -73,7 +73,7 @@ Aplikacja EHR przychodni nie jest WordPressem (Next.js w Google Cloud, osobny pr
 | Krok | Co musi się udać |
 |---|---|
 | strona rezerwacji | strona odpowiada, a jej skrypty pobierają listę przychodni i specjalistów (`/api/public/schedule`); lista nie jest pusta |
-| wybór przychodni, specjalisty, usługi | kliknięcia pokazują kolejne ekrany (wybór trybu wizyty, gdy specjalista ma oba) |
+| wybór przychodni, specjalisty, usługi | kliknięcia pokazują kolejne ekrany (wybór trybu wizyty, gdy specjalista ma oba). W przychodni, w której pacjent może wybrać kilka usług naraz (pola wyboru i przycisk „Continue”; w EHR od grudnia 2026 przełącznik przy przychodni), monitor zaznacza pierwszą usługę i naciska „Continue”; nieczynny „Continue” po zaznaczeniu usługi jest awarią |
 | kalendarz | aplikacja oddaje terminy specjalisty i rysuje kalendarz; jest dzień z wolną godziną |
 | wybór terminu | kliknięcie dnia pokazuje godziny; kliknięcie godziny i „Next Step” prowadzi dalej |
 | dane pacjenta | jest formularz z danymi pacjenta i przycisk wysyłki kodu, nieczynny przy pustym formularzu |
@@ -184,7 +184,7 @@ Rezerwacja online aplikacji EHR (opis: „Co sprawdza na kalmedpro.co.uk (EHR)�
 }
 ```
 
-Nieobowiązkowe w scenariuszu: `clinic` (nazwa albo identyfikator jedynej przychodni do przejścia; bez niego wszystkie w kolejności ze strony), `path` (domyślnie `/booking`), `maxPractitioners` (8), `months` (2), `noFreeSlot` (`"fail"` albo `"ok"`), `selectors` (podmiana pojedynczych selektorów).
+Nieobowiązkowe w scenariuszu: `clinic` (nazwa albo identyfikator jedynej przychodni do przejścia; bez niego wszystkie w kolejności ze strony), `path` (domyślnie `/booking`), `maxPractitioners` (8), `months` (2), `noFreeSlot` (`"fail"` albo `"ok"`), `selectors` (podmiana pojedynczych selektorów; od 22.12.2026 jest wśród nich `continue`, przycisk „Continue” ekranu z kilkoma usługami).
 
 - `allowHosts`: dodatkowe adresy, z których strona ładuje własne pliki (np. osobny adres na obrazki). Wszystko inne jest blokowane.
 - `expect`: selektory CSS elementów, które muszą być na stronie.

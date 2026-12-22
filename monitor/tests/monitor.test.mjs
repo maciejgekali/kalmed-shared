@@ -33,7 +33,9 @@ const html = (body, stated = fake.wp?.installed) => `<!doctype html><html><head>
 // asks /api/public/schedule for its data, shows clinic -> specialist -> mode -> service -> calendar
 // -> time -> the form with the attendee's details, and would ask for the code at /api/public/booking/otp.
 // fake.booking: { clinics, practitioners, free: { <specialist id>: [free days in month 1, month 2] },
-//   startStatus, calendarStatus, deadScripts, sendEnabled, noDetails }
+//   startStatus, calendarStatus, deadScripts, sendEnabled, noDetails, deadContinue }
+// A clinic with allowMultipleServices shows its services as check boxes and a "Continue" button
+// that is inactive until a service is ticked (deadContinue: it never becomes active).
 const BOOKING_PEOPLE = [
   { id: 'a', lastName: 'A', modeInPerson: true, modeOnline: true, services: [{ id: 's1', name: 'Consultation', visitType: 'Both' }] },
   { id: 'b', lastName: 'B', modeInPerson: true, modeOnline: false, services: [{ id: 's2', name: 'Blood test', visitType: 'In-Person' }] },
@@ -53,6 +55,9 @@ function bookingApp(opts) {
   const fits = (s, mode) => (mode === 'In-Person' ? ['In-Person', 'Both'].includes(s.visitType) : ['Online', 'Both'].includes(s.visitType));
   const services = (mode) => {
     const list = person.services.filter((s) => !mode || fits(s, mode));
+    if (list.length && clinic.allowMultipleServices) {
+      return show(`${list.map((s) => `<button data-testid="booking-service" role="checkbox" aria-checked="false">${s.name}</button>`).join('')}<button data-testid="booking-continue" disabled>Continue</button>`);
+    }
     show(list.length ? list.map((s) => `<button data-testid="booking-service">${s.name}</button>`).join('') : '<p>No services available for the selected mode.</p>');
   };
   const calendar = async () => {
@@ -76,7 +81,12 @@ function bookingApp(opts) {
       if (person.modeInPerson && person.modeOnline) show('<button data-testid="booking-mode" data-mode="In-Person">In-Person Clinic</button><button data-testid="booking-mode" data-mode="Remote">Video Consultation</button>');
       else services(person.modeInPerson ? 'In-Person' : person.modeOnline ? 'Remote' : null);
     } else if (id === 'booking-mode') services(b.dataset.mode);
-    else if (id === 'booking-service') calendar();
+    else if (id === 'booking-service' && b.getAttribute('role') === 'checkbox') {
+      b.setAttribute('aria-checked', b.getAttribute('aria-checked') === 'true' ? 'false' : 'true');
+      const ticked = app.querySelectorAll('[data-testid="booking-service"][aria-checked="true"]').length;
+      if (!opts.deadContinue) app.querySelector('[data-testid="booking-continue"]').disabled = ticked === 0;
+    } else if (id === 'booking-service') calendar();
+    else if (id === 'booking-continue') calendar();
     else if (id === 'booking-next-month') { month += 1; calendar(); }
     else if (id === 'booking-day') document.getElementById('slots').innerHTML = '<button data-testid="booking-slot">09:00 - 09:30</button>';
     else if (id === 'booking-slot') document.getElementById('slots').insertAdjacentHTML('beforeend', '<button data-testid="booking-next-step">Next Step</button>');
@@ -186,7 +196,7 @@ before(async () => {
       if (path === '/api/public/booking/otp') { fake.otpSeen += 1; return json({ success: true }); }
       if (path === '/booking') {
         const b = fake.booking || {};
-        return send(200, html(`<header id="top">Rezerwacja</header><div id="app"></div><script src="${trackerBase}/human-check.js"></script><script>(${bookingApp})(${JSON.stringify({ deadScripts: !!b.deadScripts, sendEnabled: !!b.sendEnabled, noDetails: !!b.noDetails })})</script>`));
+        return send(200, html(`<header id="top">Rezerwacja</header><div id="app"></div><script src="${trackerBase}/human-check.js"></script><script>(${bookingApp})(${JSON.stringify({ deadScripts: !!b.deadScripts, sendEnabled: !!b.sendEnabled, noDetails: !!b.noDetails, deadContinue: !!b.deadContinue })})</script>`));
       }
       if (path.startsWith('/produkt/')) {
         const id = /p-(\d+)/.exec(path)[1];
@@ -1084,6 +1094,34 @@ test('online booking of one named clinic: only its specialists are tried; a clin
   fake.booking = { clinics: [{ id: 'k1', name: 'GP', practitionerIds: ['zz'] }, BOOKING_CLINICS[1]] };
   assert.equal(await t.run(), 1);
   assert.match(fake.messages[0], /przychodnia „GP” nie ma specjalisty z włączoną rezerwacją online/);
+});
+
+test('online booking of a clinic with several services per booking: one service is ticked and "Continue" opens the calendar', async () => {
+  // The second clinic lets a patient choose several services; the first one keeps one service per booking.
+  const clinics = [BOOKING_CLINICS[0], { ...BOOKING_CLINICS[1], allowMultipleServices: true }];
+  let t = bookingSetup({ clinic: 'Laboratory' });
+  fake.booking = { clinics };
+  assert.equal(await t.run(), 0);
+  assert.deepEqual(fake.messages, []);
+  assert.match(t.logLines.at(-1), /OK: EHR testowy: rezerwacja OK /);
+  assert.deepEqual(fake.bookingSeen, ['start', 'b:m0'], 'the calendar is asked for once, after "Continue"');
+  assert.equal(fake.otpSeen, 0, 'the verification code must never be asked for');
+
+  // All clinics in the order of the page: the first one opens the calendar at the click on the service, as before.
+  fake.bookingSeen.length = 0;
+  t = bookingSetup();
+  fake.booking = { clinics };
+  assert.equal(await t.run(), 0);
+  assert.deepEqual(fake.bookingSeen, ['start', 'a:m0']);
+
+  // "Continue" that stays inactive after a service is ticked: patients cannot get to the calendar.
+  fake.bookingSeen.length = 0;
+  t = setup({ sites: [ehr({ clinic: 'Laboratory' })], settings: { stepTimeoutSeconds: 2 } });
+  fake.booking = { clinics, deadContinue: true };
+  assert.equal(await t.run(), 1);
+  assert.match(fake.messages[0], /🔴 EHR testowy: rezerwacja online nie działa/);
+  assert.match(fake.messages[0], /rezerwacja: krok „wybór usługi” – po zaznaczeniu usługi przycisk „Continue” jest nieczynny/);
+  assert.ok(!fake.bookingSeen.some((x) => x.startsWith('b:')), 'no calendar request without "Continue"');
 });
 
 test('online booking with no free time at all: alarm that says how much was looked at, unless the site file accepts it', async () => {
